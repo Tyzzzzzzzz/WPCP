@@ -1,0 +1,55 @@
+# Data Format
+
+WPCP uses two data layouts because training and prediction need different access patterns.
+
+## Raw Labeled Arrays
+
+Raw labeled arrays are sample-level `.npy` files named:
+
+```text
+SAMPLE_labeled_data.npy
+```
+
+Each row has six fields:
+
+```text
+[sample, chromosome, start, end, read_depth_sequence, label]
+```
+
+Accepted labels are:
+
+```text
+<NO-CALL>
+<DUP>
+<DEL>
+```
+
+This layout is used for prediction and metric evaluation because it preserves sample identity and genomic coordinates.
+
+## Postchunk Training Dataset
+
+Training uses class-folder datasets:
+
+```text
+postchunk_3x30_1000/
+  nocall/
+  duplication/
+  deletion/
+```
+
+Each saved `.npy` example is a preprocessed model input. The read-depth sequence has already been target-wise quantized, chunked, filtered by postchunk length, and padded to `max_tokens=1000`.
+
+The default operating point is:
+
+```text
+chunk_size = 3
+y_bins = 30
+max_tokens = 1000
+```
+
+## Why Training And Test Layouts Differ
+
+Training reads many independent examples and benefits from class-folder organization.
+
+Prediction reads complete sample-level raw arrays so output rows can be matched back to chromosome, start, and end coordinates. This allows skipped or missing model predictions to be handled during metric computation without losing target identity.
+

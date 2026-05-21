@@ -1,0 +1,28 @@
+name: wpcp
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  - pytorch>=2.0
+  - torchvision
+  - pytorch-cuda=12.1
+  - numpy
+  - pandas
+  - matplotlib
+  - tqdm
+  - einops
+  - scikit-learn
+  - pyyaml
+  - tensorboard
+  - pip:
+      - webdataset>=0.2.5,<=0.2.86
+      - braceexpand
+      - ftfy
+      - regex
+      - huggingface_hub
+      - safetensors
+      - timm>=1.0.17
+      - transformers[sentencepiece]

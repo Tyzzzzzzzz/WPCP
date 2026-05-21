@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+title: "WPCP: a Window-Partitioned Convolution Performer for whole-exome copy-number prediction"
+message: "If you use this software, please cite the associated manuscript and repository release."
+type: software
+authors:
+  - family-names: Zhang
+    given-names: Yiqi
+license: Apache-2.0
+repository-code: "https://github.com/Tyzzzzzzzz/WPCP"
+

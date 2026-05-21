@@ -1,0 +1,5 @@
+# Copy this file and edit paths for your local system.
+data_root: /path/to/wpcp_data
+output_root: /path/to/wpcp_outputs
+model_root: /path/to/wpcp_checkpoints
+

@@ -1,0 +1,7 @@
+dataset: chaisson
+chunk_size: 3
+y_bins: 30
+max_tokens: 1000
+train_dataset: finetune/chaisson/postchunk_3x30_1000
+test_dataset: test/chaisson/raw_labeled_npy
+

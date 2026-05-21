@@ -1,0 +1,256 @@
+# Reproduction Workflow
+
+This file gives command-level instructions for reproducing the WPCP workflow from a Git checkout plus the external data folder.
+
+## 1. Start From Two Roots
+
+```bash
+cd /path/to/WPCP
+conda env create -f environment.yml
+conda activate wpcp
+
+export WPCP_REPO=/path/to/WPCP
+export WPCP_DATA_ROOT=/path/to/wpcp_data
+export WPCP_OUTPUT_ROOT=/path/to/wpcp_outputs
+export WPCP_MODEL_ROOT=$WPCP_OUTPUT_ROOT/checkpoints
+export WPCP_CHECKPOINT_ROOT=$WPCP_REPO/checkpoints
+mkdir -p "$WPCP_OUTPUT_ROOT" "$WPCP_MODEL_ROOT"
+cd "$WPCP_REPO"
+```
+
+Use `$WPCP_DATA_ROOT` for downloaded data and `$WPCP_OUTPUT_ROOT` for generated checkpoints, predictions, metrics, and figures.
+
+## 2. Check Data Layout
+
+The finetune/test data should contain raw labeled arrays:
+
+```text
+$WPCP_DATA_ROOT/finetune/chaisson/raw_labeled_npy/*_labeled_data.npy
+$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy/*_labeled_data.npy
+$WPCP_DATA_ROOT/finetune/hgsvc3/raw_labeled_npy/*_labeled_data.npy
+$WPCP_DATA_ROOT/test/hgsvc3/raw_labeled_npy/*_labeled_data.npy
+```
+
+Training uses postchunk class folders generated from the finetune raw arrays:
+
+```text
+$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000/{nocall,duplication,deletion}/
+$WPCP_DATA_ROOT/finetune/hgsvc3/postchunk_3x30_1000/{nocall,duplication,deletion}/
+```
+
+Prediction uses the test raw arrays directly. This difference matters because training needs class-balanced example folders, while testing and metric computation need chromosome/start/end coordinates.
+
+## 3. Prepare Chaisson Expert Data
+
+If `postchunk_3x30_1000/` is already present in the data archive, this step can be skipped.
+
+```bash
+INPUT_DIR=$WPCP_DATA_ROOT/finetune/chaisson/raw_labeled_npy \
+OUTPUT_DIR=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000 \
+scripts/preprocess/postchunk/preprocess_raw_data_postchunk_3x30_1000.sh
+```
+
+The output folders should be:
+
+```text
+nocall/
+duplication/
+deletion/
+```
+
+Keep `$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy/` unchanged for prediction.
+
+## 4. Prepare HGSVC3 Data
+
+If the data archive already provides split HGSVC3 raw arrays, build only the finetune postchunk dataset:
+
+```bash
+INPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3/raw_labeled_npy \
+OUTPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3/postchunk_3x30_1000 \
+scripts/preprocess/postchunk/preprocess_raw_data_postchunk_3x30_1000.sh
+```
+
+If rebuilding from the HGSVC3 VCF and WES read-depth arrays, run:
+
+```text
+$WPCP_DATA_ROOT/reference/hgsvc3/
+  variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz
+  20130108.exome.targets.1kg.bed
+  wes_npy/
+  split_finetune_samples.txt
+  split_test_samples.txt
+```
+
+```bash
+python scripts/preprocess/hgsvc3/stage1_vcf_to_per_sample_cnv_csv.py \
+  --vcf $WPCP_DATA_ROOT/reference/hgsvc3/variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz \
+  --npy_dir $WPCP_DATA_ROOT/reference/hgsvc3/wes_npy \
+  --out_dir $WPCP_DATA_ROOT/reference/hgsvc3/stage1_sample_cnv_csv
+
+python scripts/preprocess/hgsvc3/stage2_project_to_exome_targets.py \
+  --bed $WPCP_DATA_ROOT/reference/hgsvc3/20130108.exome.targets.1kg.bed \
+  --stage1_dir $WPCP_DATA_ROOT/reference/hgsvc3/stage1_sample_cnv_csv \
+  --out_dir $WPCP_DATA_ROOT/reference/hgsvc3/stage2_target_labels
+
+python scripts/preprocess/hgsvc3/stage3_make_raw_labeled_npy.py \
+  --wes_npy_dir $WPCP_DATA_ROOT/reference/hgsvc3/wes_npy \
+  --stage2_dir $WPCP_DATA_ROOT/reference/hgsvc3/stage2_target_labels \
+  --out_dir $WPCP_DATA_ROOT/reference/hgsvc3/Raw_Data
+```
+
+Then split `Raw_Data/` into finetune and test raw folders using the sample lists:
+
+```bash
+mkdir -p \
+  $WPCP_DATA_ROOT/finetune/hgsvc3/raw_labeled_npy \
+  $WPCP_DATA_ROOT/test/hgsvc3/raw_labeled_npy
+
+while read sample; do
+  cp "$WPCP_DATA_ROOT/reference/hgsvc3/Raw_Data/${sample}_labeled_data.npy" \
+     "$WPCP_DATA_ROOT/finetune/hgsvc3/raw_labeled_npy/"
+done < "$WPCP_DATA_ROOT/reference/hgsvc3/split_finetune_samples.txt"
+
+while read sample; do
+  cp "$WPCP_DATA_ROOT/reference/hgsvc3/Raw_Data/${sample}_labeled_data.npy" \
+     "$WPCP_DATA_ROOT/test/hgsvc3/raw_labeled_npy/"
+done < "$WPCP_DATA_ROOT/reference/hgsvc3/split_test_samples.txt"
+```
+
+Finally build the HGSVC3 postchunk finetune dataset with the command at the start of this section.
+
+## 5. Finetune WPCP
+
+Random-initialized Chaisson run:
+
+```bash
+TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000 \
+OUTPUT_DIR=$WPCP_MODEL_ROOT/wpcp \
+RUN_TAG=wpcp-chaisson \
+scripts/train/train_wpcp.sh
+```
+
+CLIP-initialized Chaisson run:
+
+```bash
+TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000 \
+OUTPUT_DIR=$WPCP_MODEL_ROOT/wpcp_clip_init \
+RUN_TAG=wpcp-clip-chaisson \
+INIT_FROM=$WPCP_CHECKPOINT_ROOT/clip_pretrain/epoch3.pt \
+scripts/train/train_wpcp_clip_init.sh
+```
+
+CLIP-initialized HGSVC3 run:
+
+```bash
+TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/hgsvc3/postchunk_3x30_1000 \
+OUTPUT_DIR=$WPCP_MODEL_ROOT/wpcp_clip_init \
+RUN_TAG=wpcp-clip-hgsvc3 \
+INIT_FROM=$WPCP_CHECKPOINT_ROOT/clip_pretrain/epoch3.pt \
+scripts/train/train_wpcp_clip_init.sh
+```
+
+Each run saves checkpoints per epoch under:
+
+```text
+$WPCP_MODEL_ROOT/<model_group>/<run_tag>/postchunk1000_3x30y/
+```
+
+## 6. Predict
+
+Use a newly finetuned checkpoint or one of the included checkpoints.
+
+Chaisson example:
+
+```bash
+MODEL_PATH=$WPCP_CHECKPOINT_ROOT/wpcp/clip_pretrained/chaisson/clipped_postchunk1000_3x30y20ep.pt \
+TEST_DATASET=$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy \
+PREDICTION_DIR=$WPCP_OUTPUT_ROOT/predictions/wpcp-clip-chaisson \
+scripts/test/predict_wpcp.sh
+```
+
+HGSVC3 example:
+
+```bash
+MODEL_PATH=$WPCP_CHECKPOINT_ROOT/wpcp/clip_pretrained/hgsvc3/clipped_postchunk1000_3x30y20ep.pt \
+TEST_DATASET=$WPCP_DATA_ROOT/test/hgsvc3/raw_labeled_npy \
+PREDICTION_DIR=$WPCP_OUTPUT_ROOT/predictions/wpcp-clip-hgsvc3 \
+scripts/test/predict_wpcp.sh
+```
+
+Prediction output layout:
+
+```text
+$WPCP_OUTPUT_ROOT/predictions/<run_name>/
+  SAMPLE_labeled_data.csv
+```
+
+If the prediction folder contains epoch subfolders, the evaluator will discover them and write one metric row per epoch.
+
+## 7. Evaluate
+
+Chaisson example:
+
+```bash
+RAW_DATA_DIR=$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy \
+OUTPUTS_ROOT=$WPCP_OUTPUT_ROOT/predictions/wpcp-clip-chaisson \
+OUTPUT_CSV=$WPCP_OUTPUT_ROOT/metrics/wpcp-clip-chaisson.csv \
+scripts/evaluate/evaluate_wpcp.sh
+```
+
+HGSVC3 example:
+
+```bash
+RAW_DATA_DIR=$WPCP_DATA_ROOT/test/hgsvc3/raw_labeled_npy \
+OUTPUTS_ROOT=$WPCP_OUTPUT_ROOT/predictions/wpcp-clip-hgsvc3 \
+OUTPUT_CSV=$WPCP_OUTPUT_ROOT/metrics/wpcp-clip-hgsvc3.csv \
+scripts/evaluate/evaluate_wpcp.sh
+```
+
+The output CSV contains:
+
+```text
+ep,precision_del,precision_dup,precision_overall,recall_del,recall_dup,recall_overall,f1_del,f1_dup,f1_overall
+```
+
+## 8. Plot
+
+Single-model bar plot:
+
+```bash
+INPUTS=$WPCP_OUTPUT_ROOT/metrics/wpcp-clip-chaisson.csv \
+LABELS=wpcp-clip-chaisson \
+EPOCH=20 \
+OUTPUT=$WPCP_OUTPUT_ROOT/figures/wpcp-clip-chaisson_metric_bars.png \
+scripts/figures/plot_metric_bars.sh
+```
+
+Multi-model bar plot:
+
+```bash
+INPUTS=$WPCP_OUTPUT_ROOT/metrics/model_a.csv,$WPCP_OUTPUT_ROOT/metrics/model_b.csv \
+LABELS=model-a,model-b \
+EPOCH=20 \
+OUTPUT=$WPCP_OUTPUT_ROOT/figures/comparison_metric_bars.png \
+scripts/figures/plot_metric_bars.sh
+```
+
+## 9. Supplementary Pretraining
+
+The main workflow starts from included CLIP checkpoints. To rerun pretraining, prepare paired 1000 Genomes WES/WGS read-depth data:
+
+```text
+$WPCP_DATA_ROOT/paired_wes_wgs_rds/
+  wes_wgs_sample_overlap.json
+  wes_phase3_1kg/
+  wgs_on_exome_targets/
+```
+
+Run:
+
+```bash
+EXP_NAME=paired_omics_clip \
+EPOCHS=3 \
+scripts/train/train_clip_pretrain.sh
+```
+
+The wrapper uses paired WES/WGS read-depth arrays, `y_bins=64`, no x-axis chunking, and writes results under `$WPCP_OUTPUT_ROOT/clip_pretrain/`.

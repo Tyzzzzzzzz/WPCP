@@ -1,0 +1,20 @@
+{
+  "embed_dim": 192,
+  "paired_omics": true,
+  "vision_cfg": {
+    "width": 192,
+    "layers": 3,
+    "heads": 8,
+    "max_seq_len": 2048,
+    "use_stats_token": true,
+    "conv_channels": [64, 128]
+  },
+  "text_cfg": {
+    "width": 192,
+    "layers": 3,
+    "heads": 8,
+    "max_seq_len": 2048,
+    "use_stats_token": true,
+    "conv_channels": [64, 128]
+  }
+}

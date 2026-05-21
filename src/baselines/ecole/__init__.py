@@ -1,0 +1,2 @@
+"""ECOLE baseline adapter."""
+

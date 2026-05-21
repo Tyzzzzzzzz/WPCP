@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.DS_Store
+
+# Local data, model artifacts, and generated outputs.
+data/
+outputs/
+results/
+logs/
+*.npy
+*.npz
+*.pt
+*.pth
+!checkpoints/**/*.pt
+*.log
+*.out
+*.err
+*.submit
+
+# Matplotlib/runtime caches.
+.cache/
