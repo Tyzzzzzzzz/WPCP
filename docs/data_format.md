@@ -53,3 +53,21 @@ Training reads many independent examples and benefits from class-folder organiza
 
 Prediction reads complete sample-level raw arrays so output rows can be matched back to chromosome, start, and end coordinates. This allows skipped or missing model predictions to be handled during metric computation without losing target identity.
 
+
+## Projected Baseline Prediction CSVs
+
+Conventional callers such as ExomeDepth and CNVkit emit genomic CNV intervals rather than one prediction per raw exon row. For benchmark comparison, their native calls are projected onto the raw labeled array coordinates and written as CSV files with this schema:
+
+```text
+chr,start,end,predicted_label,ground_truth_label
+```
+
+Accepted prediction labels are:
+
+```text
+NO-CALL
+DUP
+DEL
+```
+
+These CSVs are evaluated with the same coordinate-matching metric code used for WPCP and ECOLE predictions. Precomputed ExomeDepth and CNVkit projected CSVs are available under `$WPCP_DATA_ROOT/baselines/{benchmark}/{tool}/standard_predictions/baseline_1ep/`.

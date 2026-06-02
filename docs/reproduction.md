@@ -234,7 +234,37 @@ OUTPUT=$WPCP_OUTPUT_ROOT/figures/comparison_metric_bars.png \
 scripts/figures/plot_metric_bars.sh
 ```
 
-## 9. Supplementary Pretraining
+## 9. Conventional Baseline Callers
+
+ExomeDepth and CNVkit are optional conventional WES CNV baselines. Precomputed conventional-caller outputs are distributed under `$WPCP_DATA_ROOT/baselines/`. Rerunning the native callers from scratch requires external indexed BAMs and a GRCh38 reference FASTA that are not distributed in this Git repository.
+
+To inspect the precomputed outputs, use:
+
+```text
+$WPCP_DATA_ROOT/baselines/{benchmark}/{tool}/metrics_standard.csv
+$WPCP_DATA_ROOT/baselines/{benchmark}/{tool}/standard_predictions/baseline_1ep/
+$WPCP_DATA_ROOT/baselines/{benchmark}/{tool}/calls/
+```
+
+To rerun the callers from BAMs, the command pattern is the same for both benchmarks and both tools:
+
+```bash
+export BASELINE_BAM_DIR=/path/to/1000g_grch38_exome/bam
+export REFERENCE_FASTA=/path/to/GRCh38_full_analysis_set_plus_decoy_hla.fa
+export BASELINE_REFERENCE_SAMPLES=/path/to/reference_samples.txt
+
+BENCHMARK=chaisson scripts/baselines/run_exomedepth.sh
+BENCHMARK=chaisson TOOL=exomedepth scripts/baselines/project_baseline_calls_to_standard.sh
+BENCHMARK=chaisson TOOL=exomedepth scripts/baselines/evaluate_baseline_calls.sh
+
+BENCHMARK=chaisson PROCESSES=4 scripts/baselines/run_cnvkit.sh
+BENCHMARK=chaisson TOOL=cnvkit scripts/baselines/project_baseline_calls_to_standard.sh
+BENCHMARK=chaisson TOOL=cnvkit scripts/baselines/evaluate_baseline_calls.sh
+```
+
+Use `BENCHMARK=hgsvc3` for HGSVC3. Full details, environment files, and output paths are documented in `docs/baseline_callers.md`.
+
+## 10. Supplementary Pretraining
 
 The main workflow starts from included CLIP checkpoints. To rerun pretraining, prepare paired 1000 Genomes WES/WGS read-depth data:
 

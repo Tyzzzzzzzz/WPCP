@@ -22,3 +22,16 @@ logs/
 
 # Matplotlib/runtime caches.
 .cache/
+
+# Baseline caller inputs and intermediates.
+*.bam
+*.bai
+*.cram
+*.crai
+*.fa
+*.fai
+*.dict
+*.rds
+*.cnn
+*.cnr
+*.cns

@@ -47,6 +47,9 @@ wpcp_data/                    # external data folder from Zenodo
         SAMPLE_labeled_data.npy
 
   reference/
+    chaisson/
+      hglft_genome_64dc_dcbaa0.bed
+      Groundtruth_SAMPLE.csv
     hgsvc3/
       variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz
       20130108.exome.targets.1kg.bed
@@ -56,6 +59,18 @@ wpcp_data/                    # external data folder from Zenodo
         SAMPLE.npy
       Raw_Data/
         SAMPLE_labeled_data.npy
+
+  baselines/
+    README.md
+    metadata/
+      chaisson/
+      hgsvc3/
+    chaisson/
+      exomedepth/
+      cnvkit/
+    hgsvc3/
+      exomedepth/
+      cnvkit/
 
   paired_wes_wgs_rds/
     wes_wgs_sample_overlap.json
@@ -76,6 +91,8 @@ The three data groups serve different purposes:
 - `paired_wes_wgs_rds`: 1000 Genomes WES/WGS read-depth pairs used only if rerunning CLIP-style pretraining.
 
 The normal WPCP workflow does not require rerunning pretraining and finetuning because checkpoints are included under `/checkpoints`.
+
+Optional ExomeDepth and CNVkit baseline caller adapters are included for conventional WES CNV comparisons. They require external indexed BAMs and a GRCh38 reference FASTA when rerun from scratch, then project native interval calls onto the same exon-level label space used by WPCP and ECOLE. Precomputed conventional-caller outputs are included under `$WPCP_DATA_ROOT/baselines/`; see `docs/baseline_callers.md`.
 
 ## 2. Create The Conda Environment
 

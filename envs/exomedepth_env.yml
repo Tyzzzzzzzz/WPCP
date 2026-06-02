@@ -1,0 +1,12 @@
+name: exomedepth
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - r-base=4.4
+  - r-exomedepth=1.1.18
+  - bioconductor-rsamtools
+  - bioconductor-genomicranges
+  - bioconductor-iranges
+  - bioconductor-biostrings
