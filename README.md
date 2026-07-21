@@ -5,7 +5,7 @@ WPCP is a Window-Partitioned Convolution Performer for exon-level copy-number pr
 The release is organized so a user needs two things:
 
 1. this Git repository, which contains code, shell wrappers, environment definition, and selected checkpoints;
-2. the external data folder, distributed separately through Zenodo or an equivalent archive.
+2. the external data folder, distributed separately through Huggingface or an equivalent archive.
 
 Data and generated outputs are intentionally not mixed with source code. All scripts use environment variables, so the same repository can run on a laptop, workstation, or cluster without editing hardcoded paths.
 
@@ -21,7 +21,7 @@ WPCP/                         # this Git repository
   docs/                       # additional documentation
   environment.yml
 
-wpcp_data/                    # external data folder from Zenodo
+wpcp_data/                    # external data folder from Huggingface
   finetune/
     chaisson/
       raw_labeled_npy/
@@ -170,7 +170,7 @@ Do not postchunk the test folder for WPCP prediction. The prediction script read
 
 ### 3.3 HGSVC3 Data
 
-If the Zenodo folder already contains HGSVC3 raw labeled arrays, place the split arrays into:
+If the Huggingface folder already contains HGSVC3 raw labeled arrays, place the split arrays into:
 
 ```text
 $WPCP_DATA_ROOT/finetune/hgsvc3/raw_labeled_npy/
