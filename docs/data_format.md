@@ -26,6 +26,15 @@ Accepted labels are:
 
 This layout is used for prediction and metric evaluation because it preserves sample identity and genomic coordinates.
 
+Both benchmarks (Chaisson, built by ECOLE, and the GRCh38 HGSVC3 rebuild) follow ECOLE's convention
+(see [benchmark_construction.md](benchmark_construction.md)):
+
+- `start`/`end` are the target coordinates trimmed to the first and last covered base;
+- bases with zero coverage are absent from `read_depth_sequence` (it can have gaps);
+- a target without any covered base has an empty array;
+- rows are ordered by chromosome string sort (chr1, chr10, …, chrX, chrY), then target-file order;
+- the number of rows per donor can differ (a chromosome without depth, typically chrY, is absent).
+
 ## Postchunk Training Dataset
 
 Training uses class-folder datasets:

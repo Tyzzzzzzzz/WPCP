@@ -1,0 +1,433 @@
+"""A1: HGSVC3 GRCh38 build from source, ECOLE convention (synthetic data only)."""
+from __future__ import annotations
+
+import csv
+import gzip
+import hashlib
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from repo_utils import REPO_ROOT, load_module_from_path
+
+HG = REPO_ROOT / "scripts" / "preprocess" / "hgsvc3"
+
+
+def _mod(name: str, path: Path):
+    return load_module_from_path(path, name)
+
+
+def stage2():
+    return _mod("hg_stage2_ecole", HG / "stage2_label_targets_ecole.py")
+
+
+# -----------------------------------------------------------------------------
+# ECOLE's loop, copied from finetune_preprocess_sample.py (commit 5cb8e35), with the ground-truth
+# path as an argument and the object-array fix. This is the reference for stage 2.
+# -----------------------------------------------------------------------------
+def ecole_reference(depth_file, gt_file, target_list_path, sample_name):
+    labeled_data = []
+    target_data = pd.read_csv(target_list_path, sep="\t", header=None).values
+    read_depth_data = pd.read_csv(depth_file, sep="\t").values
+
+    wgs_calls_data = pd.read_csv(gt_file, sep=",", comment='#', header=None).values
+    wgs_ends_list = np.asarray([int(x) for x in wgs_calls_data[:, 2]])
+    wgs_start_list = np.asarray([int(x) for x in wgs_calls_data[:, 1]])
+    wgs_chr = np.asarray([str(x) for x in wgs_calls_data[:, 0]])
+
+    chromosomes = np.unique(target_data[:, 0])
+
+    for chr_ in chromosomes:
+        chr_formatted = str(chr_[3:])
+        cond_1 = read_depth_data[:, 0] == chr_
+        cond_2 = (wgs_chr == chr_formatted)
+        if not np.any(cond_1):
+            continue
+
+        cond_3 = target_data[:, 0] == chr_
+
+        rd_d = read_depth_data[cond_1][:, 2]
+        rd_data_1 = read_depth_data[cond_1][:, 1].astype(int)
+        min_val = min(rd_data_1)  # noqa: F841 (unused in ECOLE too)
+        max_val = max(rd_data_1)
+
+        maps = np.full(max_val, np.inf)
+
+        maps[rd_data_1 - 1] = rd_d
+
+        target_data_cond = target_data[cond_3]
+        for i in range(target_data_cond.shape[0]):
+            target_st = target_data_cond[i, 1]
+            target_end = target_data_cond[i, 2]
+
+            rd_seq = maps[target_st:target_end]
+            indices = np.where(rd_seq != np.inf)[0]
+
+            if indices.shape[0] > 0:
+                target_end = target_st + np.max(indices) + 1
+                target_st = target_st + np.min(indices)
+
+            rd_seq = np.delete(rd_seq, np.where(rd_seq == np.inf))
+
+            appropriate_inds_wgscalls = (wgs_start_list[cond_2] <= target_end) * (wgs_ends_list[cond_2] >= target_st)
+
+            if np.sum(appropriate_inds_wgscalls) == 0:
+                groundtruthcall = "<NO-CALL>"
+            else:
+                groundtruthcall = wgs_calls_data[cond_2][appropriate_inds_wgscalls, 3][0]
+            if groundtruthcall == "<INV>":
+                continue
+            elif groundtruthcall == "<INS>":
+                groundtruthcall = "<DUP>"
+
+            labeled_data.append([sample_name, chr_, target_st, target_end, rd_seq, groundtruthcall])
+
+    out = np.empty((len(labeled_data), 6), dtype=object)  # object-array fix (ragged rows)
+    for r, row in enumerate(labeled_data):
+        for c, value in enumerate(row):
+            out[r, c] = value
+    return out
+
+
+# -----------------------------------------------------------------------------
+# Synthetic inputs
+# -----------------------------------------------------------------------------
+TARGETS = [
+    ("chr1", 100, 120),   # gaps inside (POS 105, 106 missing); DEL call
+    ("chr1", 200, 220),   # no covered base -> empty array
+    ("chr1", 300, 340),   # covered only POS 311..330 -> trimmed to [310, 330); call touching 310 exactly
+    ("chr1", 400, 420),   # two identical targets
+    ("chr1", 400, 420),
+    ("chr2", 50, 80),     # INS -> DUP
+    ("chr2", 150, 170),   # INV -> dropped
+    ("chr10", 10, 30),    # two calls, first (DUP) wins; DEL+DUP conflict
+    ("chr10", 100, 140),  # covered only POS 121..130 -> [120, 130); call only on the untrimmed flank
+    ("chr3", 100, 200),   # chromosome with targets but no depth lines -> skipped
+]
+
+# ECOLE's call format: chr without 'chr', start, end, label; file order matters (first wins)
+CALLS = [
+    ("1", 105, 110, "<DEL>"),
+    ("1", 290, 310, "<DUP>"),
+    ("1", 405, 406, "<DEL>"),
+    ("2", 60, 61, "<INS>"),
+    ("2", 160, 165, "<INV>"),
+    ("10", 12, 14, "<DUP>"),
+    ("10", 20, 25, "<DEL>"),
+    ("10", 102, 115, "<DEL>"),
+]
+
+
+def covered_positions():
+    pos = {"chr1": [], "chr2": [], "chr10": []}
+    pos["chr1"] += [p for p in range(101, 121) if p not in (105, 106)]
+    pos["chr1"] += list(range(311, 331))
+    pos["chr1"] += list(range(401, 421))
+    pos["chr2"] += list(range(51, 81)) + list(range(151, 171))
+    pos["chr10"] += list(range(11, 31)) + list(range(121, 131))
+    return pos
+
+
+def write_inputs(folder: Path, sample: str = "S1", gz: bool = False):
+    folder.mkdir(parents=True, exist_ok=True)
+    targets = folder / "targets.bed"
+    targets.write_text("\n".join(f"{c}\t{s}\t{e}" for c, s, e in TARGETS))  # no final newline, like hglft
+
+    rng = np.random.default_rng(0)
+    lines = ["REF\tPOS\tCOV\tA\tC\tG\tT\tDEL\tREFSKIP\tSAMPLE"]
+    for chrom in ("chr1", "chr10", "chr2"):  # sambamba writes in BAM header order; any order works
+        for p in covered_positions()[chrom]:
+            cov = int(rng.integers(1, 200))
+            lines.append(f"{chrom}\t{p}\t{cov}\t{cov}\t0\t0\t0\t0\t0\t{sample}")
+    depth_dir = folder / "depth"
+    depth_dir.mkdir(exist_ok=True)
+    text = "\n".join(lines) + "\n"
+    if gz:
+        with gzip.open(depth_dir / f"{sample}.exome.bam.txt.gz", "wt") as handle:
+            handle.write(text)
+    else:
+        (depth_dir / f"{sample}.exome.bam.txt").write_text(text)
+
+    ecole_calls = folder / "ecole_calls"
+    ecole_calls.mkdir(exist_ok=True)
+    (ecole_calls / f"{sample}.csv").write_text("\n".join(f"{c},{s},{e},{l}" for c, s, e, l in CALLS) + "\n")
+
+    stage1_calls = folder / "stage1_calls"
+    stage1_calls.mkdir(exist_ok=True)
+    (stage1_calls / f"{sample}.csv").write_text(
+        "chromosome,exonstart,exonend,projected_cnv\n" + "\n".join(f"chr{c},{s},{e},{l}" for c, s, e, l in CALLS) + "\n"
+    )
+    (folder / "samples.txt").write_text(f"# test\n{sample}\n")
+    return targets, depth_dir, ecole_calls, stage1_calls
+
+
+def run_stage2(folder: Path, calls_dir: Path, depth_dir: Path, calls_format: str, out_name: str):
+    out = folder / out_name
+    stage2().main([
+        "--depth_dir", str(depth_dir), "--calls_dir", str(calls_dir), "--targets", str(folder / "targets.bed"),
+        "--samples", str(folder / "samples.txt"), "--out_dir", str(out), "--expected_samples", "1",
+        "--calls_format", calls_format,
+    ])
+    return out
+
+
+def assert_same_arrays(a: np.ndarray, b: np.ndarray):
+    assert a.shape == b.shape
+    for ra, rb in zip(a, b):
+        assert ra[0] == rb[0] and ra[1] == rb[1]
+        assert int(ra[2]) == int(rb[2]) and int(ra[3]) == int(rb[3])
+        assert np.asarray(ra[4]).dtype == np.float64 and np.asarray(rb[4]).dtype == np.float64
+        assert np.array_equal(ra[4], rb[4])
+        assert ra[5] == rb[5]
+
+
+# -----------------------------------------------------------------------------
+# Tests
+# -----------------------------------------------------------------------------
+def test_1_stage2_equals_ecole_reference(tmp_path):
+    targets, depth_dir, ecole_calls, _ = write_inputs(tmp_path)
+    reference = ecole_reference(depth_dir / "S1.exome.bam.txt", ecole_calls / "S1.csv", targets, "S1")
+    out = run_stage2(tmp_path, ecole_calls, depth_dir, "ecole", "out_ecole")
+    built = np.load(out / "S1_labeled_data.npy", allow_pickle=True)
+    assert_same_arrays(built, reference)
+    assert all(type(r[2]) is int and type(r[3]) is int for r in built)
+
+    # sanity on the convention itself
+    rows = [(r[1], r[2], r[3], len(r[4]), r[5]) for r in built]
+    assert [r[0] for r in rows] == ["chr1"] * 5 + ["chr10"] * 2 + ["chr2"]  # np.unique string order, chr3 absent
+    assert rows[0] == ("chr1", 100, 120, 18, "<DEL>")      # gaps removed, not trimmed
+    assert rows[1] == ("chr1", 200, 220, 0, "<NO-CALL>")   # empty array keeps BED coordinates
+    assert rows[2] == ("chr1", 310, 330, 20, "<DUP>")      # trimmed; call end == trimmed start labels
+    assert rows[3] == rows[4] == ("chr1", 400, 420, 20, "<DEL>")
+    assert rows[5] == ("chr10", 10, 30, 20, "<DUP>")       # first call wins
+    assert rows[6] == ("chr10", 120, 130, 10, "<NO-CALL>") # flank-only call does not label
+    assert rows[7] == ("chr2", 50, 80, 30, "<DUP>")        # INS -> DUP; INV row dropped
+
+
+def test_2_stage1_call_format_gives_identical_output(tmp_path):
+    _, depth_dir, ecole_calls, stage1_calls = write_inputs(tmp_path)
+    a = np.load(run_stage2(tmp_path, ecole_calls, depth_dir, "ecole", "a") / "S1_labeled_data.npy", allow_pickle=True)
+    b = np.load(run_stage2(tmp_path, stage1_calls, depth_dir, "stage1", "b") / "S1_labeled_data.npy", allow_pickle=True)
+    assert_same_arrays(a, b)
+
+
+def test_3_audit_outputs(tmp_path):
+    _, depth_dir, _, stage1_calls = write_inputs(tmp_path)
+    out = run_stage2(tmp_path, stage1_calls, depth_dir, "stage1", "out")
+    summary = pd.read_csv(out / "summary.csv", keep_default_na=False).iloc[0].to_dict()
+    assert summary == {
+        "sample": "S1", "rows": 8, "num_del": 3, "num_dup": 3, "num_nocall": 2, "num_empty": 1,
+        "num_trimmed": 2, "num_conflict": 1, "dropped_inv": 1, "chromosomes_skipped": "chr3",
+    }
+    cases = pd.read_csv(out / "overlap_cases.csv")
+    assert list(cases.columns) == stage2().OVERLAP_COLUMNS
+    assert len(cases) == 7  # T1, T3, T4, T5, chr10 T8, chr2 T6, dropped INV row
+    conflict = cases[(cases.chromosome == "chr10") & (cases.exonstart == 10)].iloc[0]
+    assert conflict.assigned_label == "<DUP>" and conflict.overlap_event_count == 2
+    assert conflict.overlap_labels == "<DUP>|<DEL>" and conflict.num_overlap_del == 1 and conflict.num_overlap_dup == 1
+    assert (conflict.first_event_chromosome, conflict.first_event_start, conflict.first_event_end, conflict.first_event_label) == ("chr10", 12, 14, "<DUP>")
+    inv = cases[cases.first_event_label == "<INV>"].iloc[0]
+    assert inv.assigned_label == "dropped:<INV>"
+    run_summary = (out / "run_summary.txt").read_text()
+    assert "total_rows=8" in run_summary and "total_conflict=1" in run_summary and "total_empty=1" in run_summary
+    assert f"targets_sha256={hashlib.sha256((tmp_path / 'targets.bed').read_bytes()).hexdigest()}" in run_summary
+    assert "git_commit=" in run_summary and "sambamba_version=" in run_summary
+
+
+def test_4_gzip_depth_gives_identical_output(tmp_path):
+    _, depth_txt, _, calls = write_inputs(tmp_path / "plain")
+    _, depth_gz, _, calls_gz = write_inputs(tmp_path / "gz", gz=True)
+    a = np.load(run_stage2(tmp_path / "plain", calls, depth_txt, "stage1", "o") / "S1_labeled_data.npy", allow_pickle=True)
+    b = np.load(run_stage2(tmp_path / "gz", calls_gz, depth_gz, "stage1", "o") / "S1_labeled_data.npy", allow_pickle=True)
+    assert_same_arrays(a, b)
+
+
+def test_5_compare_with_chaisson_arrays(tmp_path):
+    cmp_mod = _mod("hg_compare", HG / "compare_with_chaisson_arrays.py")
+    _, depth_dir, _, calls = write_inputs(tmp_path)
+    built = run_stage2(tmp_path, calls, depth_dir, "stage1", "new")
+    chaisson = tmp_path / "chaisson"
+    chaisson.mkdir()
+    shutil.copy(built / "S1_labeled_data.npy", chaisson / "S1_labeled_data.npy")
+    out_csv = tmp_path / "cmp.csv"
+
+    assert cmp_mod.main(["--new_dir", str(built), "--chaisson_dir", str(chaisson), "--samples", "S1", "--out_csv", str(out_csv)]) == 0
+    row = pd.read_csv(out_csv).iloc[0]
+    assert row.frac_equal == 1.0 and row.coord_matched == 8 and row.depth_equal == 8
+    assert row.chaisson_empty == 1 and row.new_empty == 1 and row.new_only == 0 and row.chaisson_only == 0
+
+    # duplicate intervals: the two chr1:400-420 rows must both match (multiset)
+    data = np.load(chaisson / "S1_labeled_data.npy", allow_pickle=True)
+    assert sum(1 for r in data if (r[1], r[2], r[3]) == ("chr1", 400, 420)) == 2
+
+    # one changed depth value on chr1 -> below threshold
+    data[0, 4] = data[0, 4].copy()
+    data[0, 4][0] += 1
+    np.save(chaisson / "S1_labeled_data.npy", data)
+    assert cmp_mod.main(["--new_dir", str(built), "--chaisson_dir", str(chaisson), "--samples", "S1", "--out_csv", str(out_csv)]) == 1
+    assert pd.read_csv(out_csv).iloc[0].depth_equal == 7
+
+    # --chromosomes chr2 ignores rows on other chromosomes
+    assert cmp_mod.main(["--new_dir", str(built), "--chaisson_dir", str(chaisson), "--samples", "S1",
+                         "--out_csv", str(out_csv), "--chromosomes", "chr2"]) == 0
+    row = pd.read_csv(out_csv).iloc[0]
+    assert row.chaisson_rows == 1 and row.frac_equal == 1.0
+
+
+def test_6_manifest_builder(tmp_path):
+    mod = _mod("hg_manifest", HG / "make_alignment_manifest.py")
+    prefix = "ftp:/ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/data"
+    rows = [("HG00096", "GBR"), ("NA19239", "YRI"), ("HG00513", "CHS")]
+    lines = ["##FileDate=20150826", "##Project=1000 Genomes", "#CRAM\tCRAM_MD5\tCRAI\tCRAI_MD5\tBAS\tBAS_MD5"]
+    for s, pop in rows:
+        f = f"{s}.alt_bwamem_GRCh38DH.20150826.{pop}.exome.cram"
+        lines.append(f"{prefix}/{pop}/{s}/exome_alignment/{f}\tmd5{s}\t{prefix}/{pop}/{s}/exome_alignment/{f}.crai\tcmd5{s}\tx.bas\tbmd5")
+    index = tmp_path / "index.txt"
+    index.write_text("\n".join(lines) + "\n")
+    (tmp_path / "samples.txt").write_text("NA19239\nHG00096\n")
+    (tmp_path / "test.txt").write_text("NA19239\n")
+    out = tmp_path / "manifest.tsv"
+    assert mod.main(["--index", str(index), "--samples", str(tmp_path / "samples.txt"), "--test_samples", str(tmp_path / "test.txt"), "--out", str(out)]) == 0
+    assert out.read_text().splitlines() == [
+        "sample\tpopulation\tsplit\tcram_file\tsize_GB\tcram_md5\tcrai_md5",
+        "NA19239\tYRI\ttest\tNA19239.alt_bwamem_GRCh38DH.20150826.YRI.exome.cram\t\tmd5NA19239\tcmd5NA19239",
+        "HG00096\tGBR\tfinetune\tHG00096.alt_bwamem_GRCh38DH.20150826.GBR.exome.cram\t\tmd5HG00096\tcmd5HG00096",
+    ]
+    # same columns as the shipped manifest
+    shipped_header = (REPO_ROOT / "configs" / "hgsvc3_grch38_exome_crams.tsv").read_text().splitlines()[0]
+    assert out.read_text().splitlines()[0] == shipped_header
+    (tmp_path / "bad.txt").write_text("HG00096\nNOTASAMPLE\n")
+    with pytest.raises(SystemExit) as exc:
+        mod.main(["--index", str(index), "--samples", str(tmp_path / "bad.txt"), "--out", str(out)])
+    assert "NOTASAMPLE" in str(exc.value)
+
+
+def _tiny_vcf(path: Path):
+    header = [
+        "##fileformat=VCFv4.2",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\tS3",
+    ]
+    records = [
+        "chr1\t1000\tdel1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;SVLEN=-500\tGT\t0|1\t0|0\t1|1",
+        "chr1\t5000\tins1\tN\t<INS>\t.\tPASS\tSVTYPE=INS;SVLEN=300\tGT\t1|0\t1|.\t0|0",
+        "chr2\t200\tinv1\tN\t<INV>\t.\tPASS\tSVTYPE=INV;SVLEN=100\tGT\t1|1\t1|1\t1|1",
+        "chrX\t300\tdel2\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;SVLEN=-50\tGT\t.|1\t0|0\t0|1",
+    ]
+    path.write_text("\n".join(header + records) + "\n")
+
+
+def test_7_stage1_samples_option(tmp_path):
+    mod = _mod("hg_stage1", HG / "stage1_vcf_to_per_sample_cnv_csv.py")
+    vcf = tmp_path / "calls.vcf"
+    _tiny_vcf(vcf)
+    npy_dir = tmp_path / "npy"
+    npy_dir.mkdir()
+    for s in ("S1", "S3"):
+        np.save(npy_dir / f"{s}.npy", np.zeros(1))
+    (tmp_path / "samples.txt").write_text("# two donors\nS3\nS1\n")
+
+    out_a, out_b = tmp_path / "a", tmp_path / "b"
+    mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--npy_dir", str(npy_dir), "--out_dir", str(out_a), "--expected_matched", "2"]))
+    mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--samples", str(tmp_path / "samples.txt"), "--out_dir", str(out_b), "--expected_matched", "2"]))
+    for name in ("S1.csv", "S3.csv", "summary.csv", "matched_samples.txt"):
+        assert (out_a / name).read_text() == (out_b / name).read_text(), name
+    assert not (out_b / "S2.csv").exists()
+    assert (out_a / "S1.csv").read_text().splitlines() == [
+        "chromosome,exonstart,exonend,projected_cnv", "chr1,1000,1500,<DEL>", "chr1,5000,5001,<DUP>", "chrX,300,350,<DEL>",
+    ]
+
+    (tmp_path / "bad.txt").write_text("S1\nS9\n")
+    with pytest.raises(RuntimeError, match="S9"):
+        mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--samples", str(tmp_path / "bad.txt"), "--out_dir", str(tmp_path / "c"), "--expected_matched", "2"]))
+
+
+def _md5(path: Path) -> str:
+    return hashlib.md5(path.read_bytes()).hexdigest()
+
+
+def test_8_download_script(tmp_path):
+    script = HG / "stage0_download_alignments.sh"
+    src = tmp_path / "remote"
+    src.mkdir()
+    rows = [("HG00096", "GBR"), ("NA19239", "YRI")]
+    manifest_lines = ["# test manifest", "sample\tpopulation\tsplit\tcram_file\tsize_GB\tcram_md5\tcrai_md5"]
+    for s, pop in rows:
+        cram = src / f"{s}.alt_bwamem_GRCh38DH.20150826.{pop}.exome.cram"
+        cram.write_bytes(os.urandom(256))
+        crai = Path(str(cram) + ".crai")
+        crai.write_bytes(os.urandom(64))
+        manifest_lines.append(f"{s}\t{pop}\tfinetune\t{cram.name}\t0.01\t{_md5(cram)}\t{_md5(crai)}")
+    manifest = tmp_path / "manifest.tsv"
+    manifest.write_text("\n".join(manifest_lines) + "\n")
+
+    env = dict(os.environ, MANIFEST=str(manifest), ALIGN_ROOT=str(tmp_path / "align"), DRY_RUN="1",
+               BASE_URL="https://example.org/data", REF_URL="https://example.org/ref")
+    res = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.splitlines() == [
+        "https://example.org/data/GBR/HG00096/exome_alignment/HG00096.alt_bwamem_GRCh38DH.20150826.GBR.exome.cram",
+        "https://example.org/data/GBR/HG00096/exome_alignment/HG00096.alt_bwamem_GRCh38DH.20150826.GBR.exome.cram.crai",
+        "https://example.org/data/YRI/NA19239/exome_alignment/NA19239.alt_bwamem_GRCh38DH.20150826.YRI.exome.cram",
+        "https://example.org/data/YRI/NA19239/exome_alignment/NA19239.alt_bwamem_GRCh38DH.20150826.YRI.exome.cram.crai",
+        "https://example.org/ref/GRCh38_full_analysis_set_plus_decoy_hla.fa",
+        "https://example.org/ref/GRCh38_full_analysis_set_plus_decoy_hla.fa.fai",
+        "https://example.org/ref/GRCh38_full_analysis_set_plus_decoy_hla.dict",
+    ]
+    assert not (tmp_path / "align").exists()
+
+    # DOWNLOADER stub: copies the local file named like the URL's basename and counts calls
+    stub = tmp_path / "stub.sh"
+    counts = tmp_path / "calls.txt"
+    stub.write_text(f'#!/usr/bin/env bash\necho "$(basename "$2")" >> "{counts}"\ncp "{src}/$(basename "$2")" "$1"\n')
+    env.update(DRY_RUN="0", SKIP_REFERENCE="1", JOBS="1", DOWNLOADER=f"bash {stub}")
+    res = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    log = pd.read_csv(tmp_path / "align" / "cram" / "download_log.tsv", sep="\t")
+    assert list(log.columns) == ["sample", "file", "bytes", "md5_expected", "md5_ok", "date"]
+    assert (log.md5_ok == "yes").sum() == 4
+
+    # second run: files present with the right md5 are skipped (no new downloader calls)
+    n_calls = len(counts.read_text().splitlines())
+    assert subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True).returncode == 0
+    assert len(counts.read_text().splitlines()) == n_calls
+
+    # wrong md5 for one CRAM: retried 3 times, then the script fails and names the sample
+    bad = manifest.read_text().replace(_md5(src / "NA19239.alt_bwamem_GRCh38DH.20150826.YRI.exome.cram"), "0" * 32)
+    manifest.write_text(bad)
+    shutil.rmtree(tmp_path / "align")
+    counts.write_text("")
+    res = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+    assert res.returncode == 1
+    assert "NA19239" in res.stderr
+    calls = counts.read_text().splitlines()
+    assert calls.count("NA19239.alt_bwamem_GRCh38DH.20150826.YRI.exome.cram") == 3
+    assert not (tmp_path / "align" / "cram" / "NA19239.alt_bwamem_GRCh38DH.20150826.YRI.exome.cram").exists()
+
+
+def test_9_split_helper(tmp_path):
+    mod = _mod("split_helper", REPO_ROOT / "scripts" / "preprocess" / "make_split_folders.py")
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    for s in ("A", "B", "C"):
+        np.save(raw / f"{s}_labeled_data.npy", np.array([s]))
+    (tmp_path / "list.txt").write_text("# keep two\nA\nC\n")
+    for mode in ("symlink", "copy"):
+        out = tmp_path / f"out_{mode}"
+        assert mod.main(["--raw_dir", str(raw), "--samples", str(tmp_path / "list.txt"), "--out_dir", str(out), "--mode", mode]) == 0
+        names = sorted(p.name for p in out.iterdir())
+        assert names == ["A_labeled_data.npy", "C_labeled_data.npy", "split_manifest.txt"]
+        assert (out / "A_labeled_data.npy").is_symlink() == (mode == "symlink")
+        manifest = (out / "split_manifest.txt").read_text()
+        assert f"mode={mode}" in manifest and "samples_sha256=" in manifest and "source_dir=" in manifest
+    # existing non-empty folder needs --force
+    with pytest.raises(SystemExit):
+        mod.main(["--raw_dir", str(raw), "--samples", str(tmp_path / "list.txt"), "--out_dir", str(tmp_path / "out_copy")])
+    assert mod.main(["--raw_dir", str(raw), "--samples", str(tmp_path / "list.txt"), "--out_dir", str(tmp_path / "out_copy"), "--force"]) == 0
+    (tmp_path / "missing.txt").write_text("A\nZ\n")
+    with pytest.raises(SystemExit, match="Z"):
+        mod.main(["--raw_dir", str(raw), "--samples", str(tmp_path / "missing.txt"), "--out_dir", str(tmp_path / "out3")])

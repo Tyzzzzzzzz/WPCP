@@ -4,6 +4,15 @@ This workflow runs ExomeDepth and CNVkit as conventional WES CNV callers and con
 
 The WPCP data archive includes precomputed ExomeDepth and CNVkit outputs under `$WPCP_DATA_ROOT/baselines/`. Rerunning the native callers from scratch additionally requires indexed 1000 Genomes WES BAMs and a GRCh38 reference FASTA prepared separately. BAMs, CRAMs, reference FASTA files, and heavy caller intermediates are not part of the Git repository or data archive.
 
+## Inputs per benchmark
+
+- **HGSVC3 (GRCh38 rebuild).** The IGSR GRCh38 exome alignments of the 32 donors, converted from CRAM to
+  BAM by `scripts/preprocess/hgsvc3/stage0_cram_to_bam.sh` (`BASELINE_BAM_DIR=$WPCP_ALIGN_ROOT/bam`, files
+  `<S>.exome.bam`), the reference `GRCh38_full_analysis_set_plus_decoy_hla.fa`, and ECOLE's GRCh38 target
+  file `$WPCP_DATA_ROOT/reference/hgsvc3/grch38/hglft_genome_64dc_dcbaa0.bed`. The reference panel is
+  `$WPCP_DATA_ROOT/baselines/metadata/hgsvc3/reference_samples.txt` (the 25 training donors); the test
+  arrays are `$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy`.
+
 ## Precomputed Outputs
 
 The Zenodo data folder includes compact precomputed baseline artifacts:

@@ -14,7 +14,13 @@ SAMTOOLS="${SAMTOOLS:-samtools}"
 BAM_DIR="${BAM_DIR:-$BASELINE_BAM_DIR}"
 REFERENCE_FASTA="${REFERENCE_FASTA-}"
 REFERENCE_SAMPLES="${REFERENCE_SAMPLES:-${BASELINE_REFERENCE_SAMPLES:-}}"
-RAW_DATA_DIR="${RAW_DATA_DIR:-$WPCP_DATA_ROOT/test/$BENCHMARK/raw_labeled_npy}"
+# HGSVC3 test arrays come from the GRCh38 rebuild (docs/benchmark_construction.md); Chaisson is unchanged.
+if [[ "$BENCHMARK" == "hgsvc3" ]]; then
+  DEFAULT_RAW_DATA_DIR="$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy"
+else
+  DEFAULT_RAW_DATA_DIR="$WPCP_DATA_ROOT/test/$BENCHMARK/raw_labeled_npy"
+fi
+RAW_DATA_DIR="${RAW_DATA_DIR:-$DEFAULT_RAW_DATA_DIR}"
 
 METHOD="${METHOD:-hybrid}"
 SEGMENT_METHOD="${SEGMENT_METHOD:-hmm-germline}"
@@ -31,7 +37,7 @@ case "$BENCHMARK" in
     TARGET_BED="${TARGET_BED:-$WPCP_DATA_ROOT/reference/chaisson/hglft_genome_64dc_dcbaa0.bed}"
     ;;
   hgsvc3)
-    TARGET_BED="${TARGET_BED:-$WPCP_DATA_ROOT/reference/hgsvc3/20130108.exome.targets.1kg.bed}"
+    TARGET_BED="${TARGET_BED:-$WPCP_DATA_ROOT/reference/hgsvc3/grch38/hglft_genome_64dc_dcbaa0.bed}"
     ;;
   *)
     echo "BENCHMARK must be chaisson or hgsvc3. Got: $BENCHMARK" >&2

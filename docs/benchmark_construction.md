@@ -12,25 +12,70 @@ Chaisson benchmark inputs are raw labeled exon arrays in WPCP format:
 
 The fine-tuning split is converted into postchunk class folders for training. The held-out test split remains as raw per-sample arrays for prediction and coordinate-aware metric computation.
 
-## HGSVC3
+## HGSVC3 (GRCh38 rebuild)
 
-HGSVC3 construction follows four stages:
+HGSVC3 is built from public sources, entirely on GRCh38, with exactly the convention ECOLE used to build
+the Chaisson benchmark: same alignment set, target file, depth tool and labelling code. Both benchmarks
+are therefore made the same way.
 
-1. Convert the multi-sample HGSVC3 SV VCF into per-sample structural-variant interval CSVs.
-2. Project per-sample intervals onto the 1KG exome target BED.
-3. Join projected labels with matching WES read-depth arrays to create raw labeled `.npy` files.
-4. Split samples into fine-tuning and test sets, then create postchunk class folders for the fine-tuning split.
+### Inputs
 
-HGSVC3 label projection uses:
+| Input | Source | Size / rows |
+|---|---|---|
+| Exome alignments, 32 donors | IGSR 1000 Genomes GRCh38 exome realignment (`*.alt_bwamem_GRCh38DH.20150826.<POP>.exome.cram` + `.crai`); file names, sizes and md5s in `configs/hgsvc3_grch38_exome_crams.tsv` | 142.1 GB of CRAM (BAM about 2×) |
+| Reference | `GRCh38_full_analysis_set_plus_decoy_hla.fa` (+ `.fai`, `.dict`) from the IGSR `technical/reference/GRCh38_reference_genome/` folder | 3.26 GB |
+| Targets | ECOLE's `hglft_genome_64dc_dcbaa0.bed` (the 1000G exome target list on GRCh38), sha256 `73e643d33cf123a62b8c9d0905b85f583825936656a9afe1ca022e1d8f94c93e` | 193,241 rows; 414 intervals appear more than once (851 rows), kept as in Chaisson |
+| Calls | `variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz` (IGSR HGSVC3 release) | 176,231 records, 65 samples |
+| Donors | `configs/hgsvc3_samples.txt`: 32 donors = 25 training (also the baseline reference panel) + 7 test | — |
 
-```text
-DEL -> <DEL>
-INS -> <DUP>
-no overlap -> <NO-CALL>
-```
+### Convention (ECOLE's `finetune_preprocess_sample.py`)
 
-The HGSVC3 preprocessing scripts are under:
+- Depth: `sambamba depth base -L hglft_genome_64dc_dcbaa0.bed <bam>`, sambamba 0.6.6, default settings.
+  Bases with zero coverage are not reported.
+- Chromosomes are processed in `np.unique` order of the target file (string sort: chr1, chr10, …, chrX,
+  chrY). A chromosome without any depth line is skipped, so its rows are absent.
+- Per chromosome, `maps = np.full(max(POS), inf)` and `maps[POS − 1] = COV`.
+- Per target, in file order: `seq = maps[start:end]`; if any value is finite, start and end move in to the
+  first and last finite position; inf values are removed. A target without any covered base keeps its BED
+  coordinates and gets an empty array.
+- Label: the first call (file order) on the same chromosome with `call_start <= end` and
+  `call_end >= start` (trimmed coordinates, boundaries included); none → `<NO-CALL>`. `<INV>` → row
+  dropped; `<INS>` → `<DUP>`.
+- Stage 1 keeps its rules: DEL end = POS + |SVLEN|; INS → `<DUP>` with end = POS + 1; a donor carries a
+  call if any allele is "1".
 
-```text
-scripts/preprocess/hgsvc3/
-```
+### Steps
+
+Stage 0 runs in the `hgsvc3_build` environment; every Python step runs in `wpcp`
+(see [environments.md](environments.md)). Alignments go under `$WPCP_ALIGN_ROOT` (not released); data
+outputs go under `$WPCP_DATA_ROOT/reference/hgsvc3/grch38/`.
+
+1. **Download** — `scripts/preprocess/hgsvc3/stage0_download_alignments.sh`: CRAM + CRAI per donor into
+   `$ALIGN_ROOT/cram/` (md5-checked, 3 tries, resumable; `DRY_RUN=1` prints the URLs), and the reference
+   into `$ALIGN_ROOT/reference/` (sha256 recorded, `samtools faidx` check). Log: `download_log.tsv`.
+   `scripts/preprocess/hgsvc3/make_alignment_manifest.py` rebuilds the manifest from the IGSR index for
+   any sample list.
+2. **BAM** — `stage0_cram_to_bam.sh`: `samtools view -b -T <ref>` + `samtools index` into
+   `$ALIGN_ROOT/bam/<S>.exome.bam` (samtools 1.21); `bam_check.tsv` records `samtools quickcheck` and equal
+   `idxstats` read totals for CRAM and BAM. The same BAMs serve the baseline callers.
+3. **Depth** — `stage0_depth_sambamba.sh`: ECOLE's command, gzip-compressed, into
+   `read_depths/<S>.exome.bam.txt.gz`; stops unless sambamba is 0.6.6. Log: `depth_log.tsv`.
+4. **Stage 1** — `stage1_vcf_to_per_sample_cnv_csv.py --samples configs/hgsvc3_samples.txt`: per-donor
+   call CSVs.
+5. **Stage 2** — `stage2_label_targets_ecole.py`: a line-by-line port of ECOLE's labelling script, writing
+   `Raw_Data/<S>_labeled_data.npy` plus `summary.csv`, `overlap_cases.csv` and `run_summary.txt`.
+6. **Chaisson check** — `compare_with_chaisson_arrays.py`: the six donors in both benchmarks (HG00513,
+   HG00731, HG00732, NA19238, NA19239, NA19240) must have depth rows equal to ECOLE's Chaisson arrays
+   (`frac_equal ≥ 0.999`).
+7. **Split** — `scripts/preprocess/make_split_folders.py` builds
+   `finetune/hgsvc3_grch38/raw_labeled_npy` (25 donors) and `test/hgsvc3_grch38/raw_labeled_npy` (7 donors).
+8. **Caches** — stage 4 and the postchunk scripts build the training folders from the finetune split.
+
+The exact commands are in `docs/reproduction_commands.md`.
+
+### Previous build (kept for the record)
+
+The submitted HGSVC3 benchmark used `stage2_project_to_exome_targets.py` and
+`stage3_make_raw_labeled_npy.py`. Its targets and depth arrays were on GRCh37 while its calls were on
+GRCh38, so positive labels were placed on the wrong exons. These two scripts stay in the repo unchanged
+for the record and are not used by the GRCh38 build; the old HGSVC3 folders are never overwritten.

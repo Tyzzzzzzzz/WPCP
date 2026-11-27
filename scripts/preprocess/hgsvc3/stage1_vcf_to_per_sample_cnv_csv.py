@@ -82,6 +82,15 @@ def collect_npy_samples(npy_dir: Path) -> set[str]:
     return {path.stem for path in npy_dir.glob("*.npy") if path.is_file()}
 
 
+def read_sample_list(path: Path) -> list[str]:
+    samples: list[str] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        item = line.split("#", 1)[0].strip()
+        if item:
+            samples.append(item)
+    return samples
+
+
 def read_vcf_header(vcf_path: Path) -> list[str]:
     with open_text(vcf_path) as handle:
         for line in handle:
@@ -96,8 +105,19 @@ def convert(args: argparse.Namespace) -> None:
     npy_dir = args.npy_dir
     out_dir = args.out_dir
 
-    npy_samples = collect_npy_samples(npy_dir)
     vcf_samples = read_vcf_header(vcf_path)
+    if args.samples is not None:
+        # --samples replaces the --npy_dir matching. Samples keep the VCF column order, so the
+        # outputs are identical to the --npy_dir path for the same samples.
+        listed = read_sample_list(args.samples)
+        not_in_vcf = [sample for sample in listed if sample not in set(vcf_samples)]
+        if not_in_vcf:
+            raise RuntimeError(f"Samples not in the VCF: {', '.join(not_in_vcf)}")
+        npy_samples = set(listed)
+        sample_source = f"samples={args.samples}"
+    else:
+        npy_samples = collect_npy_samples(npy_dir)
+        sample_source = f"npy_dir={npy_dir}"
     matched_samples = [sample for sample in vcf_samples if sample in npy_samples]
 
     if not matched_samples:
@@ -208,10 +228,10 @@ def convert(args: argparse.Namespace) -> None:
         "\n".join(
             [
                 f"vcf={vcf_path}",
-                f"npy_dir={npy_dir}",
+                sample_source,
                 f"out_dir={out_dir}",
                 f"vcf_samples={len(vcf_samples)}",
-                f"npy_samples={len(npy_samples)}",
+                f"{'listed_samples' if args.samples is not None else 'npy_samples'}={len(npy_samples)}",
                 f"matched_samples={len(matched_samples)}",
                 f"total_del_rows={global_counts['<DEL>']}",
                 f"total_dup_rows={global_counts['<DUP>']}",
@@ -234,6 +254,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--vcf", type=Path, default=DEFAULT_VCF)
     parser.add_argument("--npy_dir", type=Path, default=DEFAULT_NPY_DIR)
+    parser.add_argument(
+        "--samples",
+        type=Path,
+        default=None,
+        help="Sample list (one ID per line, '#' comments allowed). Replaces the --npy_dir matching; "
+        "every listed sample must be in the VCF.",
+    )
     parser.add_argument("--out_dir", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument(
         "--expected_matched",

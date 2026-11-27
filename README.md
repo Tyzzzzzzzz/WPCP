@@ -175,41 +175,38 @@ Do not postchunk the test folder for WPCP prediction. The prediction script read
 
 ### 3.3 HGSVC3 Data
 
-If the Huggingface folder already contains HGSVC3 raw labeled arrays, place the split arrays into:
-
-```text
-$WPCP_DATA_ROOT/finetune/hgsvc3/raw_labeled_npy/
-$WPCP_DATA_ROOT/test/hgsvc3/raw_labeled_npy/
-```
-
-Then build the HGSVC3 WPCP training dataset:
+HGSVC3 is rebuilt from public sources on GRCh38 with ECOLE's Chaisson convention: the IGSR GRCh38 exome
+CRAMs of 32 donors (142 GB; the BAMs made from them take about 2× that), ECOLE's target file
+`hglft_genome_64dc_dcbaa0.bed`, sambamba 0.6.6 depth, and a port of ECOLE's labelling script. The full
+procedure and its convention are in [docs/benchmark_construction.md](docs/benchmark_construction.md); the
+commands are in [docs/reproduction_commands.md](docs/reproduction_commands.md). In short:
 
 ```bash
-INPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3/raw_labeled_npy \
-OUTPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3/postchunk_3x30_1000 \
+A=$WPCP_ALIGN_ROOT; H=$WPCP_DATA_ROOT/reference/hgsvc3; G=$H/grch38
+conda activate hgsvc3_build
+ALIGN_ROOT=$A scripts/preprocess/hgsvc3/stage0_download_alignments.sh
+ALIGN_ROOT=$A REF=$A/reference/GRCh38_full_analysis_set_plus_decoy_hla.fa scripts/preprocess/hgsvc3/stage0_cram_to_bam.sh
+SAMPLES=configs/hgsvc3_samples.txt BAM_DIR=$A/bam TARGETS=$G/hglft_genome_64dc_dcbaa0.bed DEPTH_DIR=$G/read_depths \
+  scripts/preprocess/hgsvc3/stage0_depth_sambamba.sh
+conda activate wpcp
+python scripts/preprocess/hgsvc3/stage1_vcf_to_per_sample_cnv_csv.py --vcf $H/variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz \
+  --samples configs/hgsvc3_samples.txt --out_dir $G/stage1_sample_cnv_csv --expected_matched 32
+python scripts/preprocess/hgsvc3/stage2_label_targets_ecole.py --depth_dir $G/read_depths --calls_dir $G/stage1_sample_cnv_csv \
+  --targets $G/hglft_genome_64dc_dcbaa0.bed --samples configs/hgsvc3_samples.txt --out_dir $G/Raw_Data --expected_samples 32
+```
+
+Then split `Raw_Data/` into `$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/raw_labeled_npy/` (25 donors) and
+`$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy/` (7 donors) with
+`scripts/preprocess/make_split_folders.py`, and build the training cache from the finetune split:
+
+```bash
+INPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/raw_labeled_npy \
+OUTPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/postchunk_3x30_1000 \
 scripts/preprocess/postchunk/preprocess_raw_data_postchunk_3x30_1000.sh
 ```
 
-If rebuilding HGSVC3 from source files, use the staged scripts:
-
-```bash
-python scripts/preprocess/hgsvc3/stage1_vcf_to_per_sample_cnv_csv.py \
-  --vcf $WPCP_DATA_ROOT/reference/hgsvc3/variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz \
-  --npy_dir $WPCP_DATA_ROOT/reference/hgsvc3/wes_npy \
-  --out_dir $WPCP_DATA_ROOT/reference/hgsvc3/stage1_sample_cnv_csv
-
-python scripts/preprocess/hgsvc3/stage2_project_to_exome_targets.py \
-  --bed $WPCP_DATA_ROOT/reference/hgsvc3/20130108.exome.targets.1kg.bed \
-  --stage1_dir $WPCP_DATA_ROOT/reference/hgsvc3/stage1_sample_cnv_csv \
-  --out_dir $WPCP_DATA_ROOT/reference/hgsvc3/stage2_target_labels
-
-python scripts/preprocess/hgsvc3/stage3_make_raw_labeled_npy.py \
-  --wes_npy_dir $WPCP_DATA_ROOT/reference/hgsvc3/wes_npy \
-  --stage2_dir $WPCP_DATA_ROOT/reference/hgsvc3/stage2_target_labels \
-  --out_dir $WPCP_DATA_ROOT/reference/hgsvc3/Raw_Data
-```
-
-After stage 3, split `Raw_Data/` into the `finetune/hgsvc3/raw_labeled_npy/` and `test/hgsvc3/raw_labeled_npy/` folders using the sample lists under `reference/hgsvc3/`, then run the postchunk command above for the finetune split.
+The arrays of the submitted version (`finetune/hgsvc3/`, `test/hgsvc3/`) mixed GRCh37 targets and depth
+with GRCh38 calls; they are kept unchanged for the record, as are the old stage 2–3 scripts.
 
 ## 4. Finetune WPCP
 
