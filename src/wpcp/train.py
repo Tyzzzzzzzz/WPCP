@@ -731,13 +731,13 @@ def load_matching_state_dict(model: nn.Module, incoming_state: OrderedDict, labe
 
 
 def initialize_from_same_arch(model: nn.Module, checkpoint_path: str) -> Dict[str, object]:
-    checkpoint_obj = torch.load(checkpoint_path, map_location='cpu')
+    checkpoint_obj = torch.load(checkpoint_path, map_location='cpu', weights_only=False)  # trusted: repo checkpoints or our own training outputs
     state_dict = extract_generic_state_dict(checkpoint_obj)
     return load_matching_state_dict(model, state_dict, label='same_arch init')
 
 
 def initialize_from_clip(model: nn.Module, checkpoint_path: str) -> Dict[str, object]:
-    checkpoint_obj = torch.load(checkpoint_path, map_location='cpu')
+    checkpoint_obj = torch.load(checkpoint_path, map_location='cpu', weights_only=False)  # trusted: repo checkpoints or our own training outputs
     clip_state = extract_clip_tower_state_dict(checkpoint_obj)
     mapped_state, remap_stats = remap_clip_tower_to_cnvcaller(clip_state)
 
@@ -780,7 +780,7 @@ def infer_wes_encoder_hparams(checkpoint_obj, state_dict: OrderedDict) -> Tuple[
 
 
 def load_frozen_wes_encoder(checkpoint_path: str) -> Tuple[WES2WGSCNN, Dict[str, object]]:
-    checkpoint_obj = torch.load(checkpoint_path, map_location='cpu')
+    checkpoint_obj = torch.load(checkpoint_path, map_location='cpu', weights_only=False)  # trusted: repo checkpoints or our own training outputs
     state_dict = extract_generic_state_dict(checkpoint_obj)
     base_channels, dropout = infer_wes_encoder_hparams(checkpoint_obj, state_dict)
 

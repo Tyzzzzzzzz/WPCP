@@ -1,0 +1,14 @@
+# HGSVC3 build environment (`hgsvc3_build`): A1 stage 0 only
+# (download of the IGSR exome CRAMs, CRAM -> BAM, sambamba read depth).
+# Linux only: sambamba 0.6.6 has no macOS build. The Python steps of the build run in `wpcp`.
+name: hgsvc3_build
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - sambamba=0.6.6=2      # exactly ECOLE's version and build (ECOLE_environment.yml)
+  - samtools=1.21
+  - htslib=1.21
+  - wget
+  - coreutils             # md5sum / sha256sum

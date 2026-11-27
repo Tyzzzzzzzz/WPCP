@@ -93,7 +93,7 @@ def main() -> None:
     )
 
     model = CNVcaller().to(device)
-    state_dict = torch.load(base_model, map_location=device)
+    state_dict = torch.load(base_model, map_location=device, weights_only=False)  # trusted: repo checkpoints or our own training outputs
     if isinstance(state_dict, dict) and "state_dict" in state_dict:
         state_dict = state_dict["state_dict"]
     model.load_state_dict(state_dict)

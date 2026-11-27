@@ -164,7 +164,7 @@ class CNVcaller(nn.Module):
 
 def build_model(model_path: Path, device: torch.device) -> CNVcaller:
     model = CNVcaller()
-    state_dict = torch.load(model_path, map_location=device)
+    state_dict = torch.load(model_path, map_location=device, weights_only=False)  # trusted: repo checkpoints or our own training outputs
     if isinstance(state_dict, dict) and "state_dict" in state_dict:
         state_dict = state_dict["state_dict"]
     model.load_state_dict(state_dict)

@@ -529,7 +529,7 @@ def load_model_for_inference(
     include_extreme: bool,
     device: torch.device,
 ) -> nn.Module:
-    checkpoint_obj = torch.load(model_path, map_location=device)
+    checkpoint_obj = torch.load(model_path, map_location=device, weights_only=False)  # trusted: repo checkpoints or our own training outputs
     state_dict = extract_generic_state_dict(checkpoint_obj)
 
     resolved_model_variant = model_variant

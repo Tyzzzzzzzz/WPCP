@@ -1,28 +1,37 @@
+# WPCP main environment (`wpcp`): preprocessing, WPCP and ECOLE training/prediction,
+# evaluation, analysis, plots and tests. Versions are exact pins; see docs/environments.md.
+#
+# - torch from PyPI bundles CUDA 12.4 and needs NVIDIA driver >= 525.60.13 (check with `nvidia-smi`).
+# - With an older driver, after creating the env:
+#     pip install --force-reinstall torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu118
+# - On macOS the same file installs the CPU build (useful for the unit tests only).
+# - After creating the env, `conda run -n wpcp pip check` must report no broken requirements.
 name: wpcp
 channels:
-  - pytorch
-  - nvidia
   - conda-forge
+  - nodefaults
 dependencies:
   - python=3.10
   - pip
-  - pytorch>=2.0
-  - torchvision
-  - pytorch-cuda=12.1
-  - numpy
-  - pandas
-  - matplotlib
-  - tqdm
-  - einops
-  - scikit-learn
-  - pyyaml
-  - tensorboard
   - pip:
-      - webdataset>=0.2.5,<=0.2.86
-      - braceexpand
-      - ftfy
-      - regex
-      - huggingface_hub
-      - safetensors
-      - timm>=1.0.17
-      - transformers[sentencepiece]
+      - torch==2.5.1
+      - torchvision==0.20.1
+      - numpy==1.26.4
+      - pandas==2.2.3
+      - scipy==1.14.1
+      - scikit-learn==1.5.2
+      - matplotlib==3.9.4
+      - einops==0.8.0
+      - tqdm==4.67.1
+      - PyYAML==6.0.2
+      - tensorboard==2.18.0
+      - pytest==8.3.4
+      # CLIP pretraining code only (src/pretraining/clip); pretraining is not redone in this revision
+      - webdataset==0.2.86
+      - braceexpand==0.1.7
+      - ftfy==6.3.1
+      - regex==2024.11.6
+      - huggingface_hub==0.26.5
+      - safetensors==0.4.5
+      - timm==1.0.17
+      - transformers[sentencepiece]==4.46.3

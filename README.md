@@ -98,9 +98,14 @@ Optional ExomeDepth and CNVkit baseline caller adapters are included for convent
 
 ```bash
 cd /path/to/WPCP
-conda env create -f environment.yml
+conda env create -f environment.yml && conda run -n wpcp pip check
 conda activate wpcp
+python scripts/env/check_env.py --env wpcp          # add --require_gpu on a GPU server
 ```
+
+All versions are pinned. torch 2.5.1 from PyPI needs an NVIDIA driver >= 525.60.13; see
+[docs/environments.md](docs/environments.md) for older drivers, the three other environments
+(`hgsvc3_build`, `cnvkit`, `exomedepth`) and the lock files.
 
 Set runtime paths once per shell session:
 

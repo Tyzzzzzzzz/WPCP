@@ -1,3 +1,6 @@
+# ExomeDepth baseline environment (`exomedepth`).
+# The bioconda build of r-exomedepth 1.1.18 (r44hb2a3317_0) fixes the Bioconductor versions
+# (Rsamtools 2.22, Biostrings 2.74), so the unpinned bioconductor-* entries below resolve to those.
 name: exomedepth
 channels:
   - conda-forge

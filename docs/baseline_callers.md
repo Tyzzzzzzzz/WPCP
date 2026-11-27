@@ -48,6 +48,10 @@ Override with `TARGET_BED=/path/to/targets.bed` if needed.
 
 ## Environments
 
+The two callers use their own pinned environments, `cnvkit` and `exomedepth` (see
+[environments.md](environments.md)); check each with `scripts/env/check_env.py --env cnvkit` or
+`--env exomedepth` before a run.
+
 CNVkit:
 
 ```bash
