@@ -295,7 +295,7 @@ def test_6_hgsvc3_vcf_counts(tmp_path, with_mei):
     get = lambda item, split="all": out[(out["item"] == item) & (out["split"] == split)]["value"].iloc[0]  # noqa: E731
     assert get("records SVTYPE=DEL") == "2" and get("records SVTYPE=INS") == "2" and get("records total") == "4"
     assert get("records carried by >=1 of the 2 donors, SVTYPE=DEL") == "1" and get("records carried by >=1 of the 2 donors, SVTYPE=INS") == "2"
-    assert get("DUP label rows from INS (stage 1 maps INS -> <DUP>)", "train") == "1"
+    assert get("DUP label rows from INS (first_event_label; stage 1 maps INS -> <DUP>)", "train") == "1"
     assert get("donors", "train") == "1" and get("trimmed rows", "test") == "2" and get("skipped chromosomes (donors)", "train") == "chrY (1)"
     assert get("intervals appearing more than once") == "1" and get("rows in repeated intervals") == "2" and get("target rows") == "3"
     mei_value = get("DUP label rows whose INS carries an MEI/repeat tag", "train")

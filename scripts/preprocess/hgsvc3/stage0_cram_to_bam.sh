@@ -25,14 +25,22 @@ export REQUIRED_SAMTOOLS="${REQUIRED_SAMTOOLS:-1.21}"
 
 manifest_rows() { awk -F'\t' '!/^#/ && $1 != "sample" && NF >= 7' "$MANIFEST"; }
 
-total_reads() {  # mapped + unmapped from idxstats
-  "$SAMTOOLS" idxstats "$1" | awk -F'\t' '{s += $3 + $4} END {printf "%d\n", s}'
+total_reads() {  # mapped + unmapped from idxstats; a CRAM is read through, so it gets the reference
+  local ref_args=()
+  [[ "$1" == *.cram ]] && ref_args=(--reference "$REF")
+  "$SAMTOOLS" idxstats ${ref_args[@]+"${ref_args[@]}"} "$1" | awk -F'\t' '{s += $3 + $4} END {printf "%d\n", s}'
 }
 
 check_sample() {  # sample cram bam -> writes checks/<S>.tsv, returns 0 if passed
   local sample="$1" cram="$2" bam="$3" cram_reads bam_reads equal bam_gb
-  "$SAMTOOLS" quickcheck "$bam" || return 1
-  [[ -s "$bam.bai" ]] || return 1
+  if ! "$SAMTOOLS" quickcheck "$bam"; then
+    printf '%s\tNA\tNA\tno (quickcheck failed)\tNA\n' "$sample" > "$ALIGN_ROOT/bam/checks/$sample.tsv"
+    return 1
+  fi
+  if [[ ! -s "$bam.bai" ]]; then
+    printf '%s\tNA\tNA\tno (index missing)\tNA\n' "$sample" > "$ALIGN_ROOT/bam/checks/$sample.tsv"
+    return 1
+  fi
   cram_reads="$(total_reads "$cram")"
   bam_reads="$(total_reads "$bam")"
   equal="no"; [[ "$cram_reads" == "$bam_reads" ]] && equal="yes"

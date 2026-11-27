@@ -51,9 +51,9 @@ conda list -n exomedepth --explicit > envs/locks/exomedepth.server.txt
 ## 2. HGSVC3 build from source (GRCh38, ECOLE convention)
 
 ```bash
+conda activate hgsvc3_build
 A=$WPCP_ALIGN_ROOT; H=$WPCP_DATA_ROOT/reference/hgsvc3; G=$H/grch38
 mkdir -p $G && cp $WPCP_DATA_ROOT/reference/chaisson/hglft_genome_64dc_dcbaa0.bed $G/
-conda activate hgsvc3_build
 ALIGN_ROOT=$A scripts/preprocess/hgsvc3/stage0_download_alignments.sh
 ALIGN_ROOT=$A REF=$A/reference/GRCh38_full_analysis_set_plus_decoy_hla.fa scripts/preprocess/hgsvc3/stage0_cram_to_bam.sh
 SAMPLES=configs/hgsvc3_samples.txt BAM_DIR=$A/bam TARGETS=$G/hglft_genome_64dc_dcbaa0.bed DEPTH_DIR=$G/read_depths \

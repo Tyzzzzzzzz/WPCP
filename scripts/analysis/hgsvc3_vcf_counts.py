@@ -165,8 +165,10 @@ def main(argv=None) -> int:
     with args.overlap_cases.open() as handle:
         cases = list(csv.DictReader(handle))
     for name in splits:
-        dup_rows = [c for c in cases if c["assigned_label"] == "<DUP>" and donor_split.get(c["sample"]) == name]
-        rows.append(["labels", name, "DUP label rows from INS (stage 1 maps INS -> <DUP>)", len(dup_rows)])
+        # first_event_label is the first overlapping call's label; stage 1 writes INS as <DUP> (ECOLE-format <INS>)
+        dup_rows = [c for c in cases if c["first_event_label"] in ("<DUP>", "<INS>") and not c["assigned_label"].startswith("dropped")
+                    and donor_split.get(c["sample"]) == name]
+        rows.append(["labels", name, "DUP label rows from INS (first_event_label; stage 1 maps INS -> <DUP>)", len(dup_rows)])
         if annotated:
             n_mei = sum(1 for c in dup_rows if tags.get((c["first_event_chromosome"], int(c["first_event_start"]))))
             rows.append(["mei", name, "DUP label rows whose INS carries an MEI/repeat tag", n_mei])

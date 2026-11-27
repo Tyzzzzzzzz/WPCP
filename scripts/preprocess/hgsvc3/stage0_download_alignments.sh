@@ -146,21 +146,27 @@ fi
 echo "All CRAM/CRAI files present with matching md5."
 
 if [[ "$SKIP_REFERENCE" != "1" ]]; then
+  fa="$ALIGN_ROOT/reference/$REF_NAME.fa"
+  verified="$ALIGN_ROOT/reference/$REF_NAME.fa.sha256"  # written only after the checks below passed
+  all_present=1
+  for f in "${REF_FILES[@]}"; do [[ -s "$ALIGN_ROOT/reference/$f" ]] || all_present=0; done
+  if [[ "$all_present" == "1" && -s "$verified" ]] && \
+     [[ "$(cut -d' ' -f1 "$verified")" == "$(sha256_of "$fa")" ]]; then
+    echo "Reference already downloaded and checked: $fa"
+    exit 0
+  fi
   for f in "${REF_FILES[@]}"; do
     dest="$ALIGN_ROOT/reference/$f"
-    if [[ ! -s "$dest" ]]; then
-      echo "Fetching $REF_URL/$f"
-      # shellcheck disable=SC2086
-      $DOWNLOADER "$dest" "$REF_URL/$f"
-    fi
+    echo "Fetching $REF_URL/$f"
+    # shellcheck disable=SC2086
+    $DOWNLOADER "$dest" "$REF_URL/$f" || true   # wget -c resumes a partial file
     [[ -s "$dest" ]] || { echo "Reference file missing after download: $dest" >&2; exit 1; }
   done
-  fa="$ALIGN_ROOT/reference/$REF_NAME.fa"
   if ! seq_out="$(samtools faidx "$fa" chr1:1000000-1000100)" || [[ "$(printf '%s\n' "$seq_out" | sed -n 2p)" == "" ]]; then
     echo "samtools faidx cannot read chr1:1000000-1000100 from $fa" >&2
     exit 1
   fi
   sha="$(sha256_of "$fa")"
-  printf '%s  %s\n' "$sha" "$REF_NAME.fa" > "$ALIGN_ROOT/reference/$REF_NAME.fa.sha256"
+  printf '%s  %s\n' "$sha" "$REF_NAME.fa" > "$verified"
   echo "Reference OK: $fa (sha256 $sha)"
 fi

@@ -304,17 +304,21 @@ were trained with the earlier stats token, so their predictions are not those of
 
 ## 6. Compute Metrics
 
-Metric computation matches prediction rows back to raw exon coordinates, fills missing model predictions with the WPCP rule, and writes one row per evaluated checkpoint epoch.
+Metric computation matches prediction rows back to raw exon coordinates, fills missing model predictions with the WPCP rule, and writes one metric row per scored prediction folder.
+
+Score the prediction folder written in section 5 (`RUN_LABEL` is written to the `ep` column):
 
 ```bash
 RAW_DATA_DIR=$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy \
-OUTPUTS_ROOT=$WPCP_OUTPUT_ROOT/predictions/wpcp-clip-chaisson \
+PREDICTIONS_DIR=$WPCP_OUTPUT_ROOT/predictions/wpcp-clip-chaisson \
+RUN_LABEL=20 \
 OUTPUT_CSV=$WPCP_OUTPUT_ROOT/metrics/wpcp-clip-chaisson.csv \
 scripts/evaluate/evaluate_wpcp.sh
 ```
 
-To score a single prediction folder (no `<N>ep` subfolder), set `PREDICTIONS_DIR=...` instead of
-`OUTPUTS_ROOT` (and optionally `RUN_LABEL=20` for the `ep` column).
+If a folder holds one subfolder per checkpoint epoch (`1ep/`, `2ep/`, …), set `OUTPUTS_ROOT=<folder>` instead of
+`PREDICTIONS_DIR` to get one metric row per epoch. `FILL_SUMMARY_CSV=<file>` also writes how many targets were
+predicted directly and how many were filled, per donor.
 
 Metric CSV columns are:
 

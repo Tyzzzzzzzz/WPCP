@@ -123,9 +123,13 @@ def convert(args: argparse.Namespace) -> None:
     if not matched_samples:
         raise RuntimeError("No overlapping samples between VCF and NPY directory")
 
-    if args.expected_matched is not None and len(matched_samples) != args.expected_matched:
+    expected = args.expected_matched
+    if expected is None:
+        # unchanged default (32) for the --npy_dir path; with --samples, the number of listed samples
+        expected = len(npy_samples) if args.samples is not None else 32
+    if expected is not None and len(matched_samples) != expected:
         raise RuntimeError(
-            f"Expected {args.expected_matched} matched samples, found {len(matched_samples)}"
+            f"Expected {expected} matched samples, found {len(matched_samples)}"
         )
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -265,8 +269,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--expected_matched",
         type=int,
-        default=32,
-        help="Fail if the VCF/NPY sample overlap does not match this count.",
+        default=None,
+        help="Fail if the VCF/NPY sample overlap does not match this count "
+        "(default: 32 with --npy_dir; the number of listed samples with --samples).",
     )
     return parser
 

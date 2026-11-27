@@ -431,3 +431,121 @@ def test_9_split_helper(tmp_path):
     (tmp_path / "missing.txt").write_text("A\nZ\n")
     with pytest.raises(SystemExit, match="Z"):
         mod.main(["--raw_dir", str(raw), "--samples", str(tmp_path / "missing.txt"), "--out_dir", str(tmp_path / "out3")])
+
+
+# -----------------------------------------------------------------------------
+# Extra (review): run the stage-0 shell scripts end to end with stub tools on PATH
+# -----------------------------------------------------------------------------
+def _stub(bin_dir: Path, name: str, body: str):
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    path = bin_dir / name
+    path.write_text("#!/usr/bin/env bash\n" + body)
+    path.chmod(0o755)
+
+
+def _stub_env(tmp_path: Path, **extra):
+    bin_dir = tmp_path / "bin"
+    log = tmp_path / "tool_calls.log"
+    _stub(bin_dir, "samtools", f'''echo "samtools $*" >> "{log}"
+case "$1" in
+  --version) printf 'samtools 1.21\\nUsing htslib 1.21\\nHTSlib compilation details:\\n    Features: build=configure libcurl=yes\\n' ;;
+  faidx) printf '>chr1:1000000-1000100\\nACGTACGT\\n' ;;
+  view) out=""; while [[ $# -gt 0 ]]; do [[ "$1" == "-o" ]] && out="$2"; shift; done; echo BAM > "$out" ;;
+  index) echo BAI > "$2.bai" ;;
+  quickcheck) [[ -s "$2" ]] ;;
+  idxstats) last="${{@: -1}}"; if [[ "$last" == *.cram && "$*" != *--reference* ]]; then echo "no reference" >&2; exit 1; fi
+            printf 'chr1\\t1000\\t40\\t2\\nchr2\\t900\\t30\\t0\\n*\\t0\\t0\\t8\\n' ;;
+esac
+''')
+    _stub(bin_dir, "sambamba", f'''echo "sambamba $*" >> "{log}"
+if [[ "$1" == "--version" ]]; then echo "sambamba 0.6.6"; exit 0; fi
+if [[ "$1" == "depth" ]]; then printf 'REF\\tPOS\\tCOV\\tA\\tC\\tG\\tT\\tDEL\\tREFSKIP\\tSAMPLE\\n'; for i in $(seq 1 50); do printf 'chr1\\t%d\\t30\\t30\\t0\\t0\\t0\\t0\\t0\\tS\\n' "$i"; done; fi
+''')
+    return dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", **extra), log
+
+
+def test_10_download_reference_with_stub_tools(tmp_path):
+    script = HG / "stage0_download_alignments.sh"
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    for name in ("GRCh38_full_analysis_set_plus_decoy_hla.fa", "GRCh38_full_analysis_set_plus_decoy_hla.fa.fai",
+                 "GRCh38_full_analysis_set_plus_decoy_hla.dict"):
+        (remote / name).write_text(f"content of {name}\n")
+    manifest = tmp_path / "manifest.tsv"
+    manifest.write_text("sample\tpopulation\tsplit\tcram_file\tsize_GB\tcram_md5\tcrai_md5\n")  # no CRAMs: reference only
+    calls = tmp_path / "dl_calls.txt"
+    stub = tmp_path / "dl.sh"
+    stub.write_text(f'#!/usr/bin/env bash\necho "$(basename "$2")" >> "{calls}"\ncp "{remote}/$(basename "$2")" "$1"\n')
+    env, _ = _stub_env(tmp_path, MANIFEST=str(manifest), ALIGN_ROOT=str(tmp_path / "align"), DOWNLOADER=f"bash {stub}", JOBS="1")
+    res = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    ref = tmp_path / "align" / "reference"
+    sha = (ref / "GRCh38_full_analysis_set_plus_decoy_hla.fa.sha256").read_text().split()[0]
+    assert sha == hashlib.sha256((remote / "GRCh38_full_analysis_set_plus_decoy_hla.fa").read_bytes()).hexdigest()
+    assert len(calls.read_text().splitlines()) == 3
+    # second run: verified reference is skipped
+    assert subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True).returncode == 0
+    assert len(calls.read_text().splitlines()) == 3
+    # a damaged .fa (sha256 no longer matches) is fetched again
+    (ref / "GRCh38_full_analysis_set_plus_decoy_hla.fa").write_text("partial")
+    assert subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True).returncode == 0
+    assert len(calls.read_text().splitlines()) == 6
+
+
+def test_11_cram_to_bam_and_depth_with_stub_tools(tmp_path):
+    align = tmp_path / "align"
+    (align / "cram").mkdir(parents=True)
+    (align / "reference").mkdir(parents=True)
+    (align / "reference" / "ref.fa").write_text(">chr1\nACGT\n")
+    manifest = tmp_path / "manifest.tsv"
+    lines = ["sample\tpopulation\tsplit\tcram_file\tsize_GB\tcram_md5\tcrai_md5"]
+    for s in ("S1", "S2"):
+        cram = f"{s}.alt_bwamem_GRCh38DH.20150826.YRI.exome.cram"
+        (align / "cram" / cram).write_text("CRAM")
+        lines.append(f"{s}\tYRI\tfinetune\t{cram}\t1\tx\ty")
+    manifest.write_text("\n".join(lines) + "\n")
+    env, log = _stub_env(tmp_path, MANIFEST=str(manifest), ALIGN_ROOT=str(align), REF=str(align / "reference" / "ref.fa"), JOBS="1")
+    res = subprocess.run(["bash", str(HG / "stage0_cram_to_bam.sh")], env=env, capture_output=True, text=True)
+    assert res.returncode == 0, res.stdout + res.stderr
+    check = pd.read_csv(align / "bam" / "bam_check.tsv", sep="\t")
+    assert list(check.columns) == ["sample", "cram_reads", "bam_reads", "equal", "bam_GB"]
+    assert list(check["sample"]) == ["S1", "S2"] and (check.equal == "yes").all() and (check.cram_reads == 80).all()
+    assert (align / "bam" / "S1.exome.bam.bai").is_file()
+    assert "view -b -@ 8 -T" in log.read_text()
+    # passing BAMs are skipped on a second run
+    n_views = log.read_text().count("samtools view")
+    assert subprocess.run(["bash", str(HG / "stage0_cram_to_bam.sh")], env=env, capture_output=True, text=True).returncode == 0
+    assert log.read_text().count("samtools view") == n_views
+
+    (tmp_path / "samples.txt").write_text("# donors\nS1\nS2\n")
+    (tmp_path / "targets.bed").write_text("chr1\t0\t50\n")
+    denv = dict(env, SAMPLES=str(tmp_path / "samples.txt"), BAM_DIR=str(align / "bam"), TARGETS=str(tmp_path / "targets.bed"),
+                DEPTH_DIR=str(tmp_path / "depth"), MIN_LINES="10")
+    res = subprocess.run(["bash", str(HG / "stage0_depth_sambamba.sh")], env=denv, capture_output=True, text=True)
+    assert res.returncode == 0, res.stdout + res.stderr
+    log_df = pd.read_csv(tmp_path / "depth" / "depth_log.tsv", sep="\t")
+    assert list(log_df.columns) == ["sample", "lines", "sambamba_version", "date"]
+    assert set(log_df["sample"]) == {"S1", "S2"} and (log_df.lines == 51).all() and (log_df.sambamba_version == "sambamba 0.6.6").all()
+    with gzip.open(tmp_path / "depth" / "S1.exome.bam.txt.gz", "rt") as handle:
+        assert handle.readline().startswith("REF\tPOS\tCOV")
+    # the default line threshold rejects this tiny file; a wrong sambamba version stops the script
+    assert subprocess.run(["bash", str(HG / "stage0_depth_sambamba.sh")], env=dict(denv, DEPTH_DIR=str(tmp_path / "d2"), MIN_LINES="1000000"),
+                          capture_output=True, text=True).returncode != 0
+    _stub(tmp_path / "bin", "sambamba", 'echo "sambamba 0.8.2"\n')
+    res = subprocess.run(["bash", str(HG / "stage0_depth_sambamba.sh")], env=dict(denv, DEPTH_DIR=str(tmp_path / "d3")), capture_output=True, text=True)
+    assert res.returncode != 0 and "0.6.6 required" in res.stderr
+
+
+def test_12_stage1_expected_matched_default_with_samples(tmp_path):
+    """With --samples, --expected_matched defaults to the number of listed samples (one-donor mini build in A9)."""
+    mod = _mod("hg_stage1_b", HG / "stage1_vcf_to_per_sample_cnv_csv.py")
+    vcf = tmp_path / "calls.vcf"
+    _tiny_vcf(vcf)
+    (tmp_path / "one.txt").write_text("S3\n")
+    mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--samples", str(tmp_path / "one.txt"), "--out_dir", str(tmp_path / "o")]))
+    assert (tmp_path / "o" / "S3.csv").is_file()
+    npy = tmp_path / "npy"
+    npy.mkdir()
+    np.save(npy / "S1.npy", np.zeros(1))
+    with pytest.raises(RuntimeError, match="Expected 32"):  # unchanged default without --samples
+        mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--npy_dir", str(npy), "--out_dir", str(tmp_path / "p")]))
