@@ -205,6 +205,29 @@ OUTPUT_DIR=$WPCP_MODEL_ROOT/revision RUN_TAG=wpcp-hgsvc3-s1 scripts/train/train_
 SEED=0 MODEL_PATH=... TEST_DATASET=... PREDICTION_DIR=... scripts/test/predict_wpcp.sh
 ```
 
+## Stability experiment (validation split)
+
+The x_chunk / y_bins stability experiment is scored on a fixed validation split of the 25 HGSVC3 training
+donors, never on the test donors.
+
+- `configs/hgsvc3_val5_samples.txt`: **HG00268 (FIN), NA18534 (CHB), HG02554 (ACB), HG03452 (MSL),
+  NA19347 (LWK)**; `configs/hgsvc3_train20_samples.txt`: the other 20.
+- Rule: 5 validation donors proportional to the 25 by super-population (1 EUR, 1 EAS, 3 AFR, 0 AMR); related
+  donors stay together and both families (HG00731 + HG00732; NA19238 + NA19239 + NA19240) stay in training;
+  no validation donor has a first- or second-degree relative among the training donors, checked against
+  the 1000 Genomes pedigree `configs/20130606_g1k.ped` (source URL and sha256 in
+  `configs/20130606_g1k.ped.source.txt`).
+
+Build the two folders from the GRCh38 training arrays (checks the lists, symlinks the arrays, writes
+`val/hgsvc3_grch38_val5/split_label_counts.csv`):
+
+```bash
+scripts/preprocess/hgsvc3/make_validation_split.sh
+```
+
+Outputs: `$WPCP_DATA_ROOT/finetune/hgsvc3_grch38_train20/raw_labeled_npy` and
+`$WPCP_DATA_ROOT/val/hgsvc3_grch38_val5/raw_labeled_npy`.
+
 ## 6. Predict
 
 Use a newly finetuned checkpoint or one of the included checkpoints.

@@ -1,0 +1,10 @@
+# HGSVC3 validation split (5 of the 25 training donors), used only for the x_chunk / y_bins stability experiment.
+# Rule: proportional to the 25 by super-population (1 EUR, 1 EAS, 3 AFR, 0 AMR); related donors stay together and
+# both families (HG00731+HG00732; NA19238+NA19239+NA19240) stay in training; no validation donor has a first- or
+# second-degree relative among the training donors (checked against configs/20130606_g1k.ped:
+# parent columns, children, Siblings and Second Order columns). Proposed default kept, no swaps. Date: 2026-11-23.
+HG00268
+NA18534
+HG02554
+HG03452
+NA19347

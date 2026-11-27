@@ -1,0 +1,5 @@
+1000 Genomes pedigree file, used to check the HGSVC3 validation split (configs/hgsvc3_val5_samples.txt).
+url=https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/technical/working/20130606_sample_info/20130606_g1k.ped
+downloaded=2026-11-23
+bytes=155869
+sha256=38687335d053056d799891a37c42b1ac24a5a2a1eb5fccaf34db58188bccfff7
