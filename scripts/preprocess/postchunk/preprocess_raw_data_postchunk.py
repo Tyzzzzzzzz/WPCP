@@ -20,7 +20,17 @@ from tqdm import tqdm
 
 # Shared feature code (numpy only): src/wpcp/features.py, found relative to this file.
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src" / "wpcp"))
-from features import CACHE_FORMAT, pack_cached_example, raw_depth_stats, transform_exon  # noqa: E402
+from features import (  # noqa: E402
+    CACHE_FORMAT,
+    ECOLE_MAX_POSITIONS,
+    INPUT_REPRS,
+    ecole_positions,
+    pack_cached_example,
+    parse_y_bins,
+    raw_depth_stats,
+    transform_exon,
+    y_bins_label,
+)
 
 
 LABEL_TO_DIR = {
@@ -62,12 +72,20 @@ def parse_args() -> argparse.Namespace:
         "-o",
         "--output",
         type=Path,
-        default=DEFAULT_DATA_ROOT / "finetune" / "dataset_postchunk",
-        help="Output class-folder dataset directory.",
+        default=None,
+        help="Output class-folder dataset directory. Default: next to the input folder, named "
+        "postchunk_{chunk_size}x{y_bins}_{max_tokens}_rawstats (window) or ecolepos_{max_tokens}_rawstats (ecole).",
     )
     parser.add_argument("--chunk_size", type=int, default=4)
-    parser.add_argument("--y_bins", type=int, default=30)
+    parser.add_argument("--y_bins", type=parse_y_bins, default=30, help="Number of y bins, or 'none' (continuous scaling).")
     parser.add_argument("--max_tokens", type=int, default=1000)
+    parser.add_argument(
+        "--input_repr",
+        choices=INPUT_REPRS,
+        default="window",
+        help="window: binned and chunked tokens (default). ecole: ECOLE's input, the raw per-position depth "
+        "(at most 1000 positions; --chunk_size and --y_bins are ignored and recorded as 1 and raw).",
+    )
     parser.add_argument(
         "--summary_csv",
         type=Path,
@@ -83,10 +101,18 @@ def main() -> None:
 
     if args.chunk_size <= 0:
         raise ValueError("--chunk_size must be > 0")
-    if args.y_bins <= 0:
-        raise ValueError("--y_bins must be > 0")
     if args.max_tokens <= 0:
         raise ValueError("--max_tokens must be > 0")
+    if args.input_repr == "ecole":
+        if args.max_tokens != ECOLE_MAX_POSITIONS:
+            raise ValueError(f"--input_repr ecole needs --max_tokens {ECOLE_MAX_POSITIONS} (ECOLE's input size)")
+        chunk_size_written, y_bins_written = 1, "raw"
+        default_name = f"ecolepos_{args.max_tokens}_rawstats"
+    else:
+        chunk_size_written, y_bins_written = args.chunk_size, y_bins_label(args.y_bins)
+        default_name = f"postchunk_{args.chunk_size}x{y_bins_written}_{args.max_tokens}_rawstats"
+    if args.output is None:
+        args.output = args.input.parent / default_name
     if not args.input.is_dir():
         raise FileNotFoundError(f"Input directory not found: {args.input}")
 
@@ -125,7 +151,13 @@ def main() -> None:
                 skipped_empty += 1
                 continue
 
-            transformed = transform_exon(rds_list, args.y_bins, args.chunk_size)
+            if args.input_repr == "ecole":
+                transformed = ecole_positions(rds_list, args.max_tokens)
+                if transformed is None:  # longer than 1000 positions: not predicted (filled), as in ECOLE
+                    skipped_postchunk_too_long += 1
+                    continue
+            else:
+                transformed = transform_exon(rds_list, args.y_bins, args.chunk_size)
             if transformed is None or len(transformed) == 0:
                 skipped_transform_none += 1
                 continue
@@ -156,6 +188,7 @@ def main() -> None:
             handle,
             fieldnames=[
                 "cache_format",
+                "input_repr",
                 "chunk_size",
                 "y_bins",
                 "max_tokens",
@@ -178,8 +211,9 @@ def main() -> None:
         writer.writerow(
             {
                 "cache_format": CACHE_FORMAT,
-                "chunk_size": args.chunk_size,
-                "y_bins": args.y_bins,
+                "input_repr": args.input_repr,
+                "chunk_size": chunk_size_written,
+                "y_bins": y_bins_written,
                 "max_tokens": args.max_tokens,
                 "dry_run": int(args.dry_run),
                 "raw_del": raw_counts["<DEL>"],

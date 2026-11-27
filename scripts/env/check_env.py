@@ -398,9 +398,9 @@ def gpu_info() -> Dict[str, object]:
 
 def load_repo_modules() -> Dict[str, object]:
     """Import the WPCP and ECOLE modules without letting their shared module names collide."""
-    wpcp_train, wpcp_predict = import_isolated(REPO_ROOT / "src" / "wpcp", ["train", "predict"])
+    wpcp_model, wpcp_train, wpcp_predict = import_isolated(REPO_ROOT / "src" / "wpcp", ["model", "train", "predict"])
     (ecole_common,) = import_isolated(REPO_ROOT / "src" / "baselines" / "ecole", ["ecole_epoch_common"])
-    return {"train": wpcp_train, "predict": wpcp_predict, "ecole": ecole_common}
+    return {"model": wpcp_model, "train": wpcp_train, "predict": wpcp_predict, "ecole": ecole_common}
 
 
 def wpcp_random_batch(batch_size: int = 2, seq_len: int = 1000, y_bins: int = 30):
@@ -453,7 +453,7 @@ def check_wpcp(report: Report, require_gpu: bool) -> None:
 
     # Forward pass of each model on a random batch.
     try:
-        model = predict.CNVcaller(sequence_length=1000, patch_size=1, depth=3, embed_dim=192, num_class=3, include_extreme=True).to(device).eval()
+        model = mods["model"].CNVcaller(sequence_length=1000, patch_size=1, depth=3, embed_dim=192, num_class=3, include_extreme=True).to(device).eval()
         exon, stats = wpcp_random_batch()
         exon, stats = exon.to(device), stats.to(device)
         with torch.no_grad():
@@ -513,7 +513,7 @@ def check_checkpoints(mods: Dict[str, object], checkpoint_root: Optional[Path] =
             elif rel.startswith("clip_pretrain/"):
                 obj = torch.load(path, map_location=cpu, weights_only=False)  # trusted: repo checkpoints or our own training outputs
                 _, stats = train.remap_clip_tower_to_cnvcaller(train.extract_clip_tower_state_dict(obj))
-                model = train.CNVcaller(1000, 1, 3, 192, 3, include_extreme=True)
+                model = mods["model"].CNVcaller(1000, 1, 3, 192, 3, include_extreme=True)
                 with contextlib.redirect_stdout(io.StringIO()):
                     info = train.initialize_from_clip(model, str(path))
                 ok = stats["performer_layers"] > 0 and len(info["loaded"]) > 0 and not info["shape_mismatches"]

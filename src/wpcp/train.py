@@ -50,8 +50,18 @@ import torch.nn as nn
 from tqdm import tqdm
 from torch.utils.data import DataLoader, Dataset
 
-from performer_pytorch import Performer
-from features import STATS_LEN, raw_depth_stats, transform_exon, unpack_cached_example
+from model import CNVcaller, CNVcallerWithFrozenWESEncoder, PositionalEmbedding, ResidualBlock, WES2WGSCNN  # noqa: F401
+from features import (  # noqa: F401
+    INPUT_REPRS,
+    STATS_LEN,
+    load_ecole_stats,
+    parse_y_bins,
+    raw_depth_stats,
+    transform_exon,
+    unpack_cached_example,
+    y_bins_label,
+)
+from model import TOKENIZERS  # noqa: E402
 
 _SRC_ROOT = str(Path(__file__).resolve().parents[1])  # repo src/, for the shared common.* modules
 if _SRC_ROOT not in sys.path:
@@ -81,11 +91,35 @@ def infer_checkpoint_prefix(init_from: Optional[str], model_variant: Optional[st
     raise ValueError(f"Unsupported checkpoint naming mode for model_variant={model_variant!r}")
 
 
-def default_config_tag(chunk_size: int, y_bins: int, input_format: str, max_tokens: int) -> str:
-    base_tag = f"{chunk_size}x{y_bins}y"
-    if input_format == "postchunk_cached":
-        return f"postchunk{max_tokens}_{base_tag}"
-    return base_tag
+def default_config_tag(chunk_size: int, y_bins: Optional[int], input_format: str, max_tokens: int,
+                       tokenizer: str = "cnn", input_repr: str = "window", include_extreme: bool = True) -> str:
+    """Today's tag for the default run; suffixes _lin, _ecoleinput, _nostats mark the switches.
+    With y_bins none the base reads e.g. 3xnoney."""
+    base_tag = f"{chunk_size}x{y_bins_label(y_bins)}y"
+    tag = f"postchunk{max_tokens}_{base_tag}" if input_format == "postchunk_cached" else base_tag
+    if tokenizer == "linear":
+        tag += "_lin"
+    if input_repr == "ecole":
+        tag += "_ecoleinput"
+    if not include_extreme:
+        tag += "_nostats"
+    return tag
+
+
+def model_settings(args) -> Dict[str, object]:
+    """The settings predict.py compares against run_config.json (A5 mismatch guard)."""
+    return {
+        "tokenizer": args.tokenizer,
+        "input_repr": args.input_repr,
+        "y_bins": y_bins_label(args.y_bins),
+        "chunk_size": args.chunk_size,
+        "include_extreme": bool(args.include_extreme),
+    }
+
+
+def input_norm_for(input_repr: str):
+    """ECOLE input is z-scored inside the model with ECOLE's global statistics (read from ecole_stats.txt)."""
+    return load_ecole_stats() if input_repr == "ecole" else None
 
 
 def build_epoch_checkpoint_path(output_dir: str, prefix: str, config_tag: str, epoch_number: int) -> str:
@@ -125,208 +159,8 @@ def calculate_metrics(tp_nocall, tp_plus_fp_nocall, tp_duplication, tp_plus_fp_d
 
 
 # -----------------------------------------------------------------------------
-# 2. Target architecture: CNVcaller, optionally with a frozen WES->WGS front-end
+# 2. Target architecture: CNVcaller, optionally with a frozen WES->WGS front-end (src/wpcp/model.py)
 # -----------------------------------------------------------------------------
-class PositionalEmbedding(nn.Module):
-    def __init__(self, channels: int):
-        super().__init__()
-        inv_freq = 1.0 / (1000000000 ** (torch.arange(0, channels, 2).float() / channels))
-        self.register_buffer('inv_freq', inv_freq)
-
-    def forward(self, tensor, chrms, strt, ends):
-        sequence_length_with_token = tensor.shape[1]
-        pos = torch.stack([
-            torch.linspace(s.item(), e.item(), sequence_length_with_token, device=tensor.device)
-            for s, e in zip(strt, ends)
-        ])
-        sin_inp = torch.einsum("bi,j->bij", pos, self.inv_freq)
-        emb = torch.cat((sin_inp.sin(), sin_inp.cos()), dim=-1)
-        return emb
-
-
-class CNVcaller(nn.Module):
-    """
-    Original CNVcaller training architecture.
-
-    This is the ONLY architecture instantiated by this script in all three cases:
-    - scratch
-    - same_arch fine-tune
-    - clip-to-CNVcaller fine-tune
-    """
-
-    def __init__(self, sequence_length, patch_size, depth, embed_dim, num_class, include_extreme, channels=1):
-        super().__init__()
-        self.sequence_length = sequence_length
-        self.include_extreme = include_extreme
-
-        self.pos_emb = PositionalEmbedding(embed_dim)
-
-        self.rds_embedding_cnn = nn.Sequential(
-            nn.Conv1d(in_channels=1, out_channels=64, kernel_size=3, padding=1),
-            nn.GELU(),
-            nn.Conv1d(in_channels=64, out_channels=128, kernel_size=3, padding=1),
-            nn.GELU(),
-            nn.Conv1d(in_channels=128, out_channels=embed_dim, kernel_size=1),
-        )
-
-        if self.include_extreme:
-            self.extreme_to_embedding = nn.Linear(4, embed_dim)
-
-        self.chromosome_token = nn.Parameter(torch.randn(1, 24, embed_dim))
-        self.to_cls_token = nn.Identity()
-        self.attention = Performer(dim=embed_dim, depth=depth, heads=8)
-        self.mlp_head = nn.Sequential(
-            nn.LayerNorm(embed_dim),
-            nn.Linear(embed_dim, embed_dim),
-            nn.GELU(),
-        )
-        self.mlp_head2 = nn.Linear(embed_dim, num_class)
-
-    def build_attention_mask(self, rds_tensors: torch.Tensor) -> torch.Tensor:
-        rds_mask = (rds_tensors[:, 0, :self.sequence_length] != -1.0)
-        batch_size = rds_tensors.size(0)
-        device = rds_tensors.device
-
-        if self.include_extreme:
-            special_tokens_mask = torch.ones(batch_size, 2, dtype=torch.bool, device=device)
-            return torch.cat([special_tokens_mask, rds_mask], dim=1)
-
-        special_token_mask = torch.ones(batch_size, 1, dtype=torch.bool, device=device)
-        return torch.cat([special_token_mask, rds_mask], dim=1)
-
-    def forward_from_processed_signal(self, exon_signal, chrs, strt, ends, extreme_features, mask):
-        rds_mask = exon_signal[:, 0, :] != -1.0
-        cleaned_exon_signal = torch.where(
-            rds_mask.unsqueeze(1),
-            exon_signal,
-            torch.zeros_like(exon_signal),
-        )
-
-        x_rds_embedded = self.rds_embedding_cnn(cleaned_exon_signal)
-        x_rds = x_rds_embedded.transpose(1, 2)
-        x_rds = x_rds * rds_mask.unsqueeze(-1).to(dtype=x_rds.dtype)
-
-        chr_indices = (chrs.round().long() - 1).clamp(0, self.chromosome_token.size(1) - 1)
-        crs = self.chromosome_token[0, chr_indices, :].unsqueeze(1)
-
-        if self.include_extreme:
-            x_extreme = self.extreme_to_embedding(extreme_features).unsqueeze(1)
-            x = torch.cat((crs, x_extreme, x_rds), dim=1)
-        else:
-            x = torch.cat((crs, x_rds), dim=1)
-
-        x = x + self.pos_emb(x, chrs, strt.unsqueeze(1), ends.unsqueeze(1))
-        x = x * mask.unsqueeze(-1).to(dtype=x.dtype)
-        x = self.attention(x, mask=mask)
-        x = self.to_cls_token(x[:, 0])
-        y = self.mlp_head(x)
-        z = self.mlp_head2(y)
-        return z
-
-    def forward(self, exon, extreme_features, mask):
-        chrs = exon[:, 0, -1]
-        strt = exon[:, 0, -2]
-        ends = exon[:, 0, -3]
-
-        exon_signal = exon[:, :, :self.sequence_length]
-        return self.forward_from_processed_signal(exon_signal, chrs, strt, ends, extreme_features, mask)
-
-
-class ResidualBlock(nn.Module):
-    """Residual 1D CNN block reused from the WES->WGS pretraining architecture."""
-
-    def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 5, dropout: float = 0.10):
-        super().__init__()
-        padding = kernel_size // 2
-        self.conv1 = nn.Conv1d(in_channels, out_channels, kernel_size=kernel_size, padding=padding)
-        self.act1 = nn.ReLU(inplace=True)
-        self.drop1 = nn.Dropout(dropout)
-        self.conv2 = nn.Conv1d(out_channels, out_channels, kernel_size=kernel_size, padding=padding)
-        self.act2 = nn.ReLU(inplace=True)
-        self.drop2 = nn.Dropout(dropout)
-        self.skip = nn.Identity() if in_channels == out_channels else nn.Conv1d(in_channels, out_channels, kernel_size=1)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        residual = self.skip(x)
-        out = self.conv1(x)
-        out = self.act1(out)
-        out = self.drop1(out)
-        out = self.conv2(out)
-        out = self.drop2(out)
-        out = out + residual
-        out = self.act2(out)
-        return out
-
-
-class WES2WGSCNN(nn.Module):
-    """Frozen pretrained front-end that translates pooled WES RDS into pooled pseudo-WGS RDS."""
-
-    def __init__(self, base_channels: int = 32, dropout: float = 0.10):
-        super().__init__()
-        self.stem = nn.Sequential(
-            nn.Conv1d(2, base_channels, kernel_size=5, padding=2),
-            nn.ReLU(inplace=True),
-        )
-        self.blocks = nn.Sequential(
-            ResidualBlock(base_channels, base_channels, kernel_size=5, dropout=dropout),
-            ResidualBlock(base_channels, base_channels * 2, kernel_size=5, dropout=dropout),
-            ResidualBlock(base_channels * 2, base_channels * 2, kernel_size=5, dropout=dropout),
-            ResidualBlock(base_channels * 2, base_channels, kernel_size=5, dropout=dropout),
-        )
-        self.head = nn.Conv1d(base_channels, 1, kernel_size=1)
-
-    def forward(self, x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-        # x: [B, L], mask: [B, L] where 1 marks valid pooled positions.
-        x_signal = torch.where(mask > 0, x, torch.zeros_like(x))
-        inp = torch.stack([x_signal, mask], dim=1)
-        out = self.stem(inp)
-        out = self.blocks(out)
-        out = self.head(out).squeeze(1)
-        return out
-
-
-class CNVcallerWithFrozenWESEncoder(CNVcaller):
-    """CNVcaller preceded by a frozen WES->WGS translator on the pooled RDS signal."""
-
-    def __init__(self, *args, wes_wgs_encoder: nn.Module, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.wes_wgs_encoder = wes_wgs_encoder
-        self._freeze_wes_encoder()
-
-    def _freeze_wes_encoder(self) -> None:
-        self.wes_wgs_encoder.eval()
-        for param in self.wes_wgs_encoder.parameters():
-            param.requires_grad = False
-
-    def train(self, mode: bool = True):
-        super().train(mode)
-        # Keep the frozen translation front-end deterministic even while the downstream
-        # CNVcaller is in train mode.
-        self.wes_wgs_encoder.eval()
-        return self
-
-    def translate_exon_signal(self, exon_signal: torch.Tensor) -> torch.Tensor:
-        # exon_signal: [B, 1, L]
-        pooled_signal = exon_signal[:, 0, :]
-        pooled_mask = (pooled_signal != -1.0)
-        with torch.no_grad():
-            translated_signal = self.wes_wgs_encoder(pooled_signal, pooled_mask.float())
-        translated_signal = torch.where(
-            pooled_mask,
-            translated_signal,
-            torch.full_like(translated_signal, -1.0),
-        )
-        return translated_signal.unsqueeze(1)
-
-    def forward(self, exon, extreme_features, mask):
-        chrs = exon[:, 0, -1]
-        strt = exon[:, 0, -2]
-        ends = exon[:, 0, -3]
-
-        original_signal = exon[:, :, :self.sequence_length]
-        translated_signal = self.translate_exon_signal(original_signal)
-        return self.forward_from_processed_signal(translated_signal, chrs, strt, ends, extreme_features, mask)
-
 
 # -----------------------------------------------------------------------------
 # 3. Dataset
@@ -871,7 +705,7 @@ def parse_args():
     required_args.add_argument('-e', '--epochs', help='Number of training epochs.', type=int, required=True)
     required_args.add_argument('-lr', '--learning_rate', help='Learning rate for training.', type=float, required=True)
     required_args.add_argument('-cs', '--chunk_size', help='Number of points to merge on the X-axis.', type=int, required=True)
-    required_args.add_argument('-yb', '--y_bins', help='Number of bins for Y-axis quantization.', type=int, required=True)
+    required_args.add_argument('-yb', '--y_bins', help="Number of bins for Y-axis quantization, or 'none' (continuous scaling).", type=parse_y_bins, required=True)
 
     opt_args.add_argument(
         '--include_extreme',
@@ -880,6 +714,14 @@ def parse_args():
              '(both input formats; postchunk caches store these stats, cache_format postchunk_rawstats_v2).',
     )
     opt_args.add_argument('--num_workers', type=int, default=4, help='Number of DataLoader worker processes.')
+    opt_args.add_argument('--tokenizer', choices=TOKENIZERS, default='cnn', help='cnn (default) or linear token embedding.')
+    opt_args.add_argument(
+        '--input_repr',
+        choices=INPUT_REPRS,
+        default='window',
+        help="window (default): binned/chunked tokens. ecole: ECOLE's input (raw per-position depth, z-scored in the model "
+             "with ECOLE's global stats); use a cache built with --input_repr ecole.",
+    )
     opt_args.add_argument(
         '--input_format',
         choices=['legacy_cached', 'postchunk_cached'],
@@ -945,10 +787,16 @@ if __name__ == "__main__":
         args.y_bins,
         args.input_format,
         args.max_tokens,
+        tokenizer=args.tokenizer,
+        input_repr=args.input_repr,
+        include_extreme=args.include_extreme,
     )
     message(
         f"Checkpoint naming pattern: {checkpoint_prefix}_{config_tag}<N>ep.pt"
     )
+    input_norm = input_norm_for(args.input_repr)
+    message(f"Model switches: tokenizer={args.tokenizer} | input_repr={args.input_repr} | input_norm={input_norm} | "
+            f"include_extreme={args.include_extreme}")
     write_json(
         os.path.join(args.output, 'run_config.json'),
         {
@@ -956,6 +804,7 @@ if __name__ == "__main__":
             'args': vars(args),
             'seed': seed,
             'config_tag': config_tag,
+            'model_settings': model_settings(args),
             'class_weights': list(DEFAULT_CLASS_WEIGHTS),
             'run_info': run_info(),
             'started': datetime.datetime.now().isoformat(timespec='seconds'),
@@ -998,6 +847,8 @@ if __name__ == "__main__":
     )
 
     if args.model_variant == 'wes_encoder':
+        if args.tokenizer != 'cnn' or args.input_repr != 'window':
+            raise ValueError('--model_variant wes_encoder supports only the default tokenizer and input representation')
         message(f'Initialization mode: wes_encoder -> CNVcaller from {args.init_from}')
         frozen_encoder, encoder_info = load_frozen_wes_encoder(args.init_from)
         model = CNVcallerWithFrozenWESEncoder(
@@ -1022,6 +873,8 @@ if __name__ == "__main__":
             FEATURE_SIZE,
             NUM_CLASS,
             include_extreme=args.include_extreme,
+            tokenizer=args.tokenizer,
+            input_norm=input_norm,
         ).to(device)
         message(
             f"Model initialized as CNVcaller. RDS sequence length: {SEQUENCE_LENGTH}. "

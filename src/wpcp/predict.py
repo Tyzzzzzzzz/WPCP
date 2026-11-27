@@ -35,8 +35,8 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
-from performer_pytorch import Performer
-from features import raw_depth_stats, transform_exon
+from model import TOKENIZERS, CNVcaller, CNVcallerWithFrozenWESEncoder, WES2WGSCNN  # noqa: F401
+from features import INPUT_REPRS, ecole_positions, load_ecole_stats, parse_y_bins, raw_depth_stats, transform_exon, y_bins_label
 
 _SRC_ROOT = str(Path(__file__).resolve().parents[1])  # repo src/, for the shared common.* modules
 if _SRC_ROOT not in sys.path:
@@ -169,199 +169,66 @@ def infer_model_variant_from_state_dict(state_dict: OrderedDict) -> str:
     return "cnvcaller"
 
 
-# ----------------------------
-# Model
-# ----------------------------
-class PositionalEmbedding(nn.Module):
-    def __init__(self, channels: int):
-        super().__init__()
-        inv_freq = 1.0 / (1000000000 ** (torch.arange(0, channels, 2).float() / channels))
-        self.register_buffer("inv_freq", inv_freq)
-
-    def forward(self, tensor, chrms, strt, ends):
-        sequence_length_with_token = tensor.shape[1]
-        pos = torch.stack(
-            [torch.linspace(s.item(), e.item(), sequence_length_with_token, device=tensor.device) for s, e in zip(strt, ends)]
-        )
-        sin_inp = torch.einsum("bi,j->bij", pos, self.inv_freq)
-        emb = torch.cat((sin_inp.sin(), sin_inp.cos()), dim=-1)
-        return emb
+def infer_tokenizer_from_state_dict(state_dict: OrderedDict):
+    if any(key.startswith("rds_embedding_linear.") for key in state_dict.keys()):
+        return "linear"
+    if any(key.startswith("rds_embedding_cnn.") for key in state_dict.keys()):
+        return "cnn"
+    return None
 
 
-class CNVcaller(nn.Module):
+MODEL_SETTING_KEYS = ("tokenizer", "input_repr", "y_bins", "chunk_size", "include_extreme")
+
+
+def prediction_model_settings(args) -> dict:
+    return {
+        "tokenizer": args.tokenizer,
+        "input_repr": args.input_repr,
+        "y_bins": y_bins_label(args.y_bins),
+        "chunk_size": args.chunk_size,
+        "include_extreme": bool(args.include_extreme),
+    }
+
+
+def check_against_run_config(model_path: str, settings: dict):
+    """If run_config.json sits next to the checkpoint, stop on any mismatch with the prediction settings.
+
+    With input_repr=ecole, chunk_size and y_bins are not used by the model and are not compared.
+    Returns the path checked, or None if there is no run_config.json.
     """
-    Modified to handle separate statistical features and use a CNN embedder for the RDS sequence.
-    """
+    import json
 
-    def __init__(self, sequence_length: int, patch_size: int, depth: int, embed_dim: int, num_class: int, include_extreme: bool, channels: int = 1):
-        super().__init__()
-        self.sequence_length = sequence_length
-        self.include_extreme = include_extreme
-
-        self.pos_emb = PositionalEmbedding(embed_dim)
-
-        # CNN embedder: input (B,1,L) -> output (B,embed_dim,L)
-        self.rds_embedding_cnn = nn.Sequential(
-            nn.Conv1d(in_channels=1, out_channels=64, kernel_size=3, padding=1),
-            nn.GELU(),
-            nn.Conv1d(in_channels=64, out_channels=128, kernel_size=3, padding=1),
-            nn.GELU(),
-            nn.Conv1d(in_channels=128, out_channels=embed_dim, kernel_size=1),
+    config_path = os.path.join(os.path.dirname(os.path.abspath(model_path)), "run_config.json")
+    if not os.path.isfile(config_path):
+        return None
+    with open(config_path, "r", encoding="utf-8") as handle:
+        config = json.load(handle)
+    trained = config.get("model_settings")
+    if trained is None:  # run_config.json from before the model switches: defaults apply
+        train_args = config.get("args", {})
+        trained = {
+            "tokenizer": train_args.get("tokenizer", "cnn"),
+            "input_repr": train_args.get("input_repr", "window"),
+            "y_bins": y_bins_label(train_args.get("y_bins")) if "y_bins" in train_args else None,
+            "chunk_size": train_args.get("chunk_size"),
+            "include_extreme": bool(train_args.get("include_extreme", False)),
+        }
+    keys = MODEL_SETTING_KEYS
+    if settings.get("input_repr") == "ecole" or trained.get("input_repr") == "ecole":
+        keys = ("input_repr", "tokenizer", "include_extreme")
+    mismatches = []
+    for key in keys:
+        want, have = trained.get(key), settings.get(key)
+        if want is None:
+            continue
+        if str(want) != str(have):
+            mismatches.append(f"{key}: trained with {want!r}, prediction uses {have!r}")
+    if mismatches:
+        raise SystemExit(
+            f"Prediction settings do not match {config_path}:\n  " + "\n  ".join(mismatches)
+            + "\nPass the same --tokenizer/--input_repr/--chunk_size/--y_bins/--include_extreme as in training."
         )
-
-        if self.include_extreme:
-            self.extreme_to_embedding = nn.Linear(4, embed_dim)
-
-        # 24 tokens (you used 1..24 indexing; clamp protects bounds)
-        self.chromosome_token = nn.Parameter(torch.randn(1, 24, embed_dim))
-
-        self.to_cls_token = nn.Identity()
-        self.attention = Performer(dim=embed_dim, depth=depth, heads=8)
-
-        self.mlp_head = nn.Sequential(nn.LayerNorm(embed_dim), nn.Linear(embed_dim, embed_dim), nn.GELU())
-        self.mlp_head2 = nn.Linear(embed_dim, num_class)
-
-    def build_attention_mask(self, rds_tensors: torch.Tensor) -> torch.Tensor:
-        rds_mask = (rds_tensors[:, 0, :self.sequence_length] != -1.0)
-        batch_size = rds_tensors.size(0)
-        device = rds_tensors.device
-
-        if self.include_extreme:
-            special_tokens_mask = torch.ones(batch_size, 2, dtype=torch.bool, device=device)
-            return torch.cat((special_tokens_mask, rds_mask), dim=1)
-
-        special_token_mask = torch.ones(batch_size, 1, dtype=torch.bool, device=device)
-        return torch.cat((special_token_mask, rds_mask), dim=1)
-
-    def forward_from_processed_signal(self, exon_signal, chrs, strt, ends, extreme_features, mask):
-        rds_mask = exon_signal[:, 0, :] != -1.0
-        cleaned_exon_signal = torch.where(
-            rds_mask.unsqueeze(1),
-            exon_signal,
-            torch.zeros_like(exon_signal),
-        )
-
-        x_rds_embedded = self.rds_embedding_cnn(cleaned_exon_signal)  # (B,embed_dim,L)
-        x_rds = x_rds_embedded.transpose(1, 2)  # (B,L,embed_dim)
-        x_rds = x_rds * rds_mask.unsqueeze(-1).to(dtype=x_rds.dtype)
-
-        chr_indices = (chrs.round().long() - 1).clamp(0, self.chromosome_token.size(1) - 1)
-        crs = self.chromosome_token[0, chr_indices, :].unsqueeze(1)  # (B,1,embed_dim)
-
-        if self.include_extreme:
-            x_extreme = self.extreme_to_embedding(extreme_features).unsqueeze(1)  # (B,1,embed_dim)
-            x = torch.cat((crs, x_extreme, x_rds), dim=1)  # (B, 2+L, embed_dim)
-        else:
-            x = torch.cat((crs, x_rds), dim=1)  # (B, 1+L, embed_dim)
-
-        x = x + self.pos_emb(x, chrs, strt.unsqueeze(1), ends.unsqueeze(1))
-        x = x * mask.unsqueeze(-1).to(dtype=x.dtype)
-        x = self.attention(x, mask=mask)
-        x = self.to_cls_token(x[:, 0])
-        y = self.mlp_head(x)
-        z = self.mlp_head2(y)
-        return z
-
-    def forward(self, exon, extreme_features, mask):
-        # Metadata extraction (same as original)
-        chrs = exon[:, 0, -1]
-        strt = exon[:, 0, -2]
-        ends = exon[:, 0, -3]
-
-        exon_signal = exon[:, :, :self.sequence_length]
-        return self.forward_from_processed_signal(exon_signal, chrs, strt, ends, extreme_features, mask)
-
-
-class ResidualBlock(nn.Module):
-    """Residual 1D CNN block reused from the WES->WGS pretraining architecture."""
-
-    def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 5, dropout: float = 0.10):
-        super().__init__()
-        padding = kernel_size // 2
-        self.conv1 = nn.Conv1d(in_channels, out_channels, kernel_size=kernel_size, padding=padding)
-        self.act1 = nn.ReLU(inplace=True)
-        self.drop1 = nn.Dropout(dropout)
-        self.conv2 = nn.Conv1d(out_channels, out_channels, kernel_size=kernel_size, padding=padding)
-        self.act2 = nn.ReLU(inplace=True)
-        self.drop2 = nn.Dropout(dropout)
-        self.skip = nn.Identity() if in_channels == out_channels else nn.Conv1d(in_channels, out_channels, kernel_size=1)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        residual = self.skip(x)
-        out = self.conv1(x)
-        out = self.act1(out)
-        out = self.drop1(out)
-        out = self.conv2(out)
-        out = self.drop2(out)
-        out = out + residual
-        out = self.act2(out)
-        return out
-
-
-class WES2WGSCNN(nn.Module):
-    """Frozen pretrained front-end that translates pooled WES RDS into pooled pseudo-WGS RDS."""
-
-    def __init__(self, base_channels: int = 32, dropout: float = 0.10):
-        super().__init__()
-        self.stem = nn.Sequential(
-            nn.Conv1d(2, base_channels, kernel_size=5, padding=2),
-            nn.ReLU(inplace=True),
-        )
-        self.blocks = nn.Sequential(
-            ResidualBlock(base_channels, base_channels, kernel_size=5, dropout=dropout),
-            ResidualBlock(base_channels, base_channels * 2, kernel_size=5, dropout=dropout),
-            ResidualBlock(base_channels * 2, base_channels * 2, kernel_size=5, dropout=dropout),
-            ResidualBlock(base_channels * 2, base_channels, kernel_size=5, dropout=dropout),
-        )
-        self.head = nn.Conv1d(base_channels, 1, kernel_size=1)
-
-    def forward(self, x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-        x_signal = torch.where(mask > 0, x, torch.zeros_like(x))
-        inp = torch.stack([x_signal, mask], dim=1)
-        out = self.stem(inp)
-        out = self.blocks(out)
-        out = self.head(out).squeeze(1)
-        return out
-
-
-class CNVcallerWithFrozenWESEncoder(CNVcaller):
-    """CNVcaller preceded by a frozen WES->WGS translator on the pooled RDS signal."""
-
-    def __init__(self, *args, wes_wgs_encoder: nn.Module, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.wes_wgs_encoder = wes_wgs_encoder
-        self._freeze_wes_encoder()
-
-    def _freeze_wes_encoder(self) -> None:
-        self.wes_wgs_encoder.eval()
-        for param in self.wes_wgs_encoder.parameters():
-            param.requires_grad = False
-
-    def train(self, mode: bool = True):
-        super().train(mode)
-        self.wes_wgs_encoder.eval()
-        return self
-
-    def translate_exon_signal(self, exon_signal: torch.Tensor) -> torch.Tensor:
-        pooled_signal = exon_signal[:, 0, :]
-        pooled_mask = (pooled_signal != -1.0)
-        with torch.no_grad():
-            translated_signal = self.wes_wgs_encoder(pooled_signal, pooled_mask.float())
-        translated_signal = torch.where(
-            pooled_mask,
-            translated_signal,
-            torch.full_like(translated_signal, -1.0),
-        )
-        return translated_signal.unsqueeze(1)
-
-    def forward(self, exon, extreme_features, mask):
-        chrs = exon[:, 0, -1]
-        strt = exon[:, 0, -2]
-        ends = exon[:, 0, -3]
-
-        original_signal = exon[:, :, :self.sequence_length]
-        translated_signal = self.translate_exon_signal(original_signal)
-        return self.forward_from_processed_signal(translated_signal, chrs, strt, ends, extreme_features, mask)
+    return config_path
 
 
 # ----------------------------
@@ -377,7 +244,11 @@ class RawPredictionDataset(Dataset):
         preprocess_mode: str = "legacy",
         original_seq_len: int = 1000,
         max_tokens: int = 1000,
+        input_repr: str = "window",
     ):
+        if input_repr == "ecole" and preprocess_mode != "postchunk":
+            raise ValueError("input_repr='ecole' needs preprocess_mode='postchunk'")
+        self.input_repr = input_repr
         self.y_bins = y_bins
         self.chunk_size = chunk_size
         self.original_seq_len = original_seq_len
@@ -415,7 +286,14 @@ class RawPredictionDataset(Dataset):
                 continue
 
             raw_signal = np.asarray(rds_list, dtype=np.float32)
-            transformed_signal = transform_exon(list(raw_signal), self.y_bins, self.chunk_size)
+            if self.input_repr == "ecole":
+                # ECOLE's input: raw per-position depth; targets longer than max_tokens are not predicted (filled)
+                transformed_signal = ecole_positions(rds_list, self.max_tokens)
+                if transformed_signal is None:
+                    self.stats["skipped_raw_too_long"] += 1
+                    continue
+            else:
+                transformed_signal = transform_exon(list(raw_signal), self.y_bins, self.chunk_size)
             if transformed_signal is None or len(transformed_signal) == 0:
                 self.stats["skipped_transform_none"] += 1
                 continue
@@ -467,6 +345,8 @@ def build_model_for_inference(
     embed_dim: int,
     num_class: int,
     include_extreme: bool,
+    tokenizer: str = "cnn",
+    input_norm=None,
 ) -> nn.Module:
     if model_variant == "cnvcaller":
         model = CNVcaller(
@@ -476,6 +356,8 @@ def build_model_for_inference(
             embed_dim=embed_dim,
             num_class=num_class,
             include_extreme=include_extreme,
+            tokenizer=tokenizer,
+            input_norm=input_norm,
         )
         return model
 
@@ -507,9 +389,18 @@ def load_model_for_inference(
     num_class: int,
     include_extreme: bool,
     device: torch.device,
+    tokenizer: str = "cnn",
+    input_norm=None,
 ) -> nn.Module:
     checkpoint_obj = torch.load(model_path, map_location=device, weights_only=False)  # trusted: repo checkpoints or our own training outputs
     state_dict = extract_generic_state_dict(checkpoint_obj)
+
+    ckpt_tokenizer = infer_tokenizer_from_state_dict(state_dict)
+    if ckpt_tokenizer is not None and ckpt_tokenizer != tokenizer:
+        raise RuntimeError(
+            f"Checkpoint '{model_path}' has a {ckpt_tokenizer} tokenizer (rds_embedding_{ckpt_tokenizer}.*), "
+            f"but --tokenizer {tokenizer} was requested."
+        )
 
     resolved_model_variant = model_variant
     if model_variant == "auto":
@@ -531,6 +422,8 @@ def load_model_for_inference(
         embed_dim=embed_dim,
         num_class=num_class,
         include_extreme=include_extreme,
+        tokenizer=tokenizer,
+        input_norm=input_norm,
     ).to(device)
 
     try:
@@ -564,9 +457,16 @@ def main():
     required_args.add_argument("-m", "--model", help="Path to the trained WPCP model weights file (.pt).", required=True)
     required_args.add_argument("-o", "--output", help="Path to save output .csv files.", required=True)
     required_args.add_argument("-cs", "--chunk_size", help="Chunk size the model was trained with.", type=int, required=True)
-    required_args.add_argument("-yb", "--y_bins", help="Number of Y-bins the model was trained with.", type=int, required=True)
+    required_args.add_argument("-yb", "--y_bins", help="Number of Y-bins the model was trained with, or 'none'.", type=parse_y_bins, required=True)
 
     opt_args.add_argument("--include_extreme", action="store_true", help="Specify if the model was trained with the --include_extreme flag.")
+    opt_args.add_argument("--tokenizer", choices=TOKENIZERS, default="cnn", help="Tokenizer the model was trained with (cnn or linear).")
+    opt_args.add_argument(
+        "--input_repr",
+        choices=INPUT_REPRS,
+        default="window",
+        help="Input representation the model was trained with: window (default) or ecole (raw per-position depth).",
+    )
     opt_args.add_argument(
         "--model_variant",
         type=str,
@@ -616,6 +516,13 @@ def main():
         SEQUENCE_LENGTH = int(math.ceil(args.original_seq_len / args.chunk_size))
     PATCH_SIZE, NO_LAYERS, FEATURE_SIZE, NUM_CLASS = 1, 3, 192, 3
 
+    if args.input_repr == "ecole" and args.preprocess_mode != "postchunk":
+        raise SystemExit("--input_repr ecole needs --preprocess_mode postchunk")
+    settings = prediction_model_settings(args)
+    checked = check_against_run_config(args.model, settings)
+    message(f"Model settings: {settings}" + (f" (match {checked})" if checked else " (no run_config.json next to the checkpoint)"))
+    input_norm = load_ecole_stats() if args.input_repr == "ecole" else None
+
     message(f"Loading model weights from: {args.model}")
     message(f"Requested model variant: {args.model_variant}")
     message(
@@ -632,6 +539,8 @@ def main():
         num_class=NUM_CLASS,
         include_extreme=args.include_extreme,
         device=device,
+        tokenizer=args.tokenizer,
+        input_norm=input_norm,
     )
     message(f"Resolved model variant: {resolved_model_variant}")
     n_frozen = freeze_performer_projections(model)
@@ -643,6 +552,7 @@ def main():
             "args": vars(args),
             "seed": args.seed,
             "resolved_model_variant": resolved_model_variant,
+            "model_settings": settings,
             "performer_modules_frozen": n_frozen,
             "run_info": run_info(),
             "started": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -684,6 +594,7 @@ def main():
             preprocess_mode=args.preprocess_mode,
             original_seq_len=args.original_seq_len,
             max_tokens=args.max_tokens,
+            input_repr=args.input_repr,
         )
 
         if len(dataset) == 0:

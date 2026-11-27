@@ -23,6 +23,13 @@ if [ -z "${MODEL_VARIANT:-}" ]; then
   esac
 fi
 
+# Model switches (A5): must match training (predict.py checks run_config.json next to the checkpoint).
+TOKENIZER="${TOKENIZER:-cnn}"
+INPUT_REPR="${INPUT_REPR:-window}"
+INCLUDE_EXTREME="${INCLUDE_EXTREME:-1}"
+SWITCH_ARGS=(--tokenizer "$TOKENIZER" --input_repr "$INPUT_REPR")
+if [[ "$INCLUDE_EXTREME" != "0" ]]; then SWITCH_ARGS+=(--include_extreme); fi
+
 mkdir -p "$PREDICTION_DIR"
 
 SEED="${SEED:-}"  # optional; passed as --seed only when set
@@ -40,5 +47,5 @@ exec "$PYTHON" -u "$REPO_ROOT/src/wpcp/predict.py" \
   --y_bins "$YB" \
   --preprocess_mode postchunk \
   --max_tokens "$MAX_TOKENS" \
-  --include_extreme \
+  "${SWITCH_ARGS[@]}" \
   ${SEED_ARGS[@]+"${SEED_ARGS[@]}"}

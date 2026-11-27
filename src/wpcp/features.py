@@ -3,7 +3,9 @@
 Only numpy is imported, so the preprocessing script runs without torch.
 
 - ``transform_exon``: per-target min-max quantisation to ``y_bins`` and averaging over ``chunk_size``
-  points (the tokens). Moved here unchanged from the three former copies.
+  points (the tokens). Moved here unchanged from the three former copies; ``y_bins=None`` ("none") scales
+  continuously to [0, NONE_SCALE] instead of rounding to integer bins.
+- ``ecole_positions``: ECOLE's input representation (raw per-position depth, at most 1000 positions).
 - ``raw_depth_stats``: the distributional token ``[min, max, mean, var]`` of the raw read depth of a
   target (``np.var`` with ddof=0), computed in float64 and returned as float32, with no other
   transformation. The cache writer and ``predict.py`` both use it, so their values are bit-identical.
@@ -16,7 +18,8 @@ Only numpy is imported, so the preprocessing script runs without torch.
 """
 from __future__ import annotations
 
-from typing import Optional, Sequence, Tuple
+from pathlib import Path
+from typing import Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -24,8 +27,45 @@ STATS_LEN = 4
 META_LEN = 5
 CACHE_FORMAT = "postchunk_rawstats_v2"
 
+# y_bins "none": continuous min-max scaling to [0, NONE_SCALE]. NONE_SCALE matches the default y_bins - 1
+# (30 - 1), so only the rounding to integer bins is removed.
+NONE_SCALE = 29
 
-def transform_exon(raw_rds_list, y_bins: int, chunk_size: int) -> Optional[list]:
+INPUT_REPRS = ("window", "ecole")
+ECOLE_MAX_POSITIONS = 1000
+ECOLE_STATS_PATH = Path(__file__).resolve().parents[1] / "baselines" / "ecole" / "ecole_stats.txt"
+
+
+def parse_y_bins(value: Union[str, int, None]) -> Optional[int]:
+    """CLI helper: an integer number of bins, or "none" (continuous scaling) -> None."""
+    if value is None:
+        return None
+    if isinstance(value, int):
+        if value <= 0:
+            raise ValueError("y_bins must be > 0")
+        return value
+    text = str(value).strip().lower()
+    if text in ("none", "null"):
+        return None
+    bins = int(text)
+    if bins <= 0:
+        raise ValueError("y_bins must be > 0")
+    return bins
+
+
+def y_bins_label(y_bins: Optional[int]) -> str:
+    """How y_bins is written in tags, folder names and summaries: the integer, or "none"."""
+    return "none" if y_bins is None else str(int(y_bins))
+
+
+def load_ecole_stats(path: Optional[Path] = None) -> Tuple[float, float]:
+    """ECOLE's global read-depth (mean, std) from src/baselines/ecole/ecole_stats.txt."""
+    text = Path(path or ECOLE_STATS_PATH).read_text(encoding="utf-8").splitlines()[0]
+    mean_str, std_str = [item.strip() for item in text.split(",")]
+    return float(mean_str), float(std_str)
+
+
+def transform_exon(raw_rds_list, y_bins: Optional[int], chunk_size: int) -> Optional[list]:
     if not isinstance(raw_rds_list, (list, np.ndarray)) or len(raw_rds_list) == 0:
         return None
 
@@ -33,6 +73,8 @@ def transform_exon(raw_rds_list, y_bins: int, chunk_size: int) -> Optional[list]
     sig_min, sig_max = np.min(signal), np.max(signal)
     if sig_max == sig_min:
         quantized_signal = np.zeros_like(signal, dtype=float)
+    elif y_bins is None:
+        quantized_signal = NONE_SCALE * (signal - sig_min) / (sig_max - sig_min)
     else:
         bin_width = (sig_max - sig_min) / y_bins
         normalized_signal = (signal - sig_min) / bin_width
@@ -44,6 +86,15 @@ def transform_exon(raw_rds_list, y_bins: int, chunk_size: int) -> Optional[list]
         for i in range(0, len(quantized_signal), chunk_size)
         for chunk in [quantized_signal[i : i + chunk_size]]
     ]
+
+
+def ecole_positions(raw_rds_list, max_positions: int = ECOLE_MAX_POSITIONS) -> Optional[np.ndarray]:
+    """ECOLE's input representation: the raw per-position depth unchanged (float32), or None if longer than
+    max_positions. Normalisation with ECOLE's global statistics happens inside the model (input_norm)."""
+    signal = np.asarray(raw_rds_list, dtype=np.float32).reshape(-1)
+    if signal.shape[0] > max_positions:
+        return None
+    return signal
 
 
 def raw_depth_stats(raw_rds_list) -> np.ndarray:

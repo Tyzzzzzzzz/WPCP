@@ -18,7 +18,17 @@ EPOCHS="${EPOCHS:-20}"
 BATCH_SIZE="${BATCH_SIZE:-32}"
 NUM_WORKERS="${NUM_WORKERS:-2}"
 LEARNING_RATE="${LEARNING_RATE:-5e-5}"
-CONFIG_TAG="${CONFIG_TAG:-postchunk${MAX_TOKENS}_${CS}x${YB}y}"
+# Model switches (A5): TOKENIZER=cnn|linear, INPUT_REPR=window|ecole, INCLUDE_EXTREME=1|0, YB may be "none".
+TOKENIZER="${TOKENIZER:-cnn}"
+INPUT_REPR="${INPUT_REPR:-window}"
+INCLUDE_EXTREME="${INCLUDE_EXTREME:-1}"
+DEFAULT_CONFIG_TAG="postchunk${MAX_TOKENS}_${CS}x${YB}y"
+[[ "$TOKENIZER" == "linear" ]] && DEFAULT_CONFIG_TAG="${DEFAULT_CONFIG_TAG}_lin"
+[[ "$INPUT_REPR" == "ecole" ]] && DEFAULT_CONFIG_TAG="${DEFAULT_CONFIG_TAG}_ecoleinput"
+[[ "$INCLUDE_EXTREME" == "0" ]] && DEFAULT_CONFIG_TAG="${DEFAULT_CONFIG_TAG}_nostats"
+CONFIG_TAG="${CONFIG_TAG:-$DEFAULT_CONFIG_TAG}"
+SWITCH_ARGS=(--tokenizer "$TOKENIZER" --input_repr "$INPUT_REPR")
+if [[ "$INCLUDE_EXTREME" != "0" ]]; then SWITCH_ARGS+=(--include_extreme); fi
 
 mkdir -p "$OUTPUT_DIR"
 
@@ -38,5 +48,5 @@ exec "$PYTHON" -u "$REPO_ROOT/src/wpcp/train.py" \
   --input_format postchunk_cached \
   --max_tokens "$MAX_TOKENS" \
   --config_tag "$CONFIG_TAG" \
-  --include_extreme \
+  "${SWITCH_ARGS[@]}" \
   ${SEED_ARGS[@]+"${SEED_ARGS[@]}"}
