@@ -13,7 +13,7 @@ From the build outputs:
 - the target file's rows and repeated intervals (--targets);
 - the six shared donors' frac_equal (--chaisson_check, compare_with_chaisson_arrays.py output).
 
-Writes <out>_hgsvc3_construction.csv (section, split, item, value) and .tex.
+Writes hgsvc3_construction.csv (section, split, item, value) and hgsvc3_construction.tex into --out_dir.
 """
 from __future__ import annotations
 
@@ -129,7 +129,7 @@ def main(argv=None) -> int:
     parser.add_argument("--targets", type=Path, default=None, help="Target BED, to count rows and repeated intervals (optional)")
     parser.add_argument("--annotation_table", type=Path, default=None,
                         help="Optional release annotation table (annotation_table/ folder) with MEI/repeat columns.")
-    parser.add_argument("--out", type=Path, required=True, help="Output prefix")
+    parser.add_argument("--out_dir", type=Path, required=True, help="Output folder (created if missing).")
     args = parser.parse_args(argv)
 
     splits = {Path(p).stem: read_list(p) for p in args.samples}
@@ -204,9 +204,8 @@ def main(argv=None) -> int:
             for r in csv.DictReader(handle):
                 rows.append(["chaisson_check", "all", f"frac_equal {r['sample']}", r.get("frac_equal") or r.get("status", "")])
 
-    prefix = str(args.out)
-    out_csv, out_tex = Path(prefix + "_hgsvc3_construction.csv"), Path(prefix + "_hgsvc3_construction.tex")
-    out_csv.parent.mkdir(parents=True, exist_ok=True)
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    out_csv, out_tex = args.out_dir / "hgsvc3_construction.csv", args.out_dir / "hgsvc3_construction.tex"
     with out_csv.open("w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["section", "split", "item", "value"])

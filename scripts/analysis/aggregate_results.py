@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Aggregate the scored runs of the revision into the paper's tables.
+"""Aggregate the scored runs into the paper's tables.
 
 Input: runs_manifest.csv, one row per scored run, columns
   benchmark (chaisson | hgsvc3 | hgsvc3_val5), method (display name, e.g. WPCP-HGSVC3),

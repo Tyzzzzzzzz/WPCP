@@ -26,7 +26,7 @@ dependencies:
       - PyYAML==6.0.2
       - tensorboard==2.18.0
       - pytest==8.3.4
-      # CLIP pretraining code only (src/pretraining/clip); pretraining is not redone in this revision
+      # CLIP pretraining code only (src/pretraining/clip); not needed when starting from the included CLIP checkpoints
       - webdataset==0.2.86
       - braceexpand==0.1.7
       - ftfy==6.3.1

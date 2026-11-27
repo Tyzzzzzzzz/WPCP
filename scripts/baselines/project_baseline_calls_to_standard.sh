@@ -10,7 +10,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PYTHON="${PYTHON:-python}"
 BENCHMARK="${BENCHMARK:-chaisson}"
 TOOL="${TOOL:-exomedepth}"
-# HGSVC3 test arrays come from the GRCh38 rebuild (docs/benchmark_construction.md); Chaisson is unchanged.
+# Test arrays: test/hgsvc3_grch38 (HGSVC3) or test/chaisson (Chaisson); see docs/data_format.md.
 if [[ "$BENCHMARK" == "hgsvc3" ]]; then
   DEFAULT_RAW_DATA_DIR="$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy"
 else

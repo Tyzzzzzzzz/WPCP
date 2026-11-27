@@ -7,7 +7,7 @@ environment against its file before any run.
 | Name | File | Used by | Where |
 |---|---|---|---|
 | `wpcp` | `environment.yml` | all Python work: preprocessing, WPCP and ECOLE training and prediction, evaluation, analysis, plots, tests | server (GPU); Mac (CPU, optional, for tests) |
-| `hgsvc3_build` | `envs/hgsvc3_build_env.yml` | HGSVC3 build stage 0: download, CRAM → BAM, sambamba depth | server only (Linux) |
+| `hgsvc3_build` | `envs/hgsvc3_build_env.yml` | stage 0: download, CRAM → BAM, sambamba depth (HGSVC3 build; also the BAMs of the Chaisson baselines) | server only (Linux) |
 | `cnvkit` | `envs/cnvkit_env.yml` | CNVkit baseline | server |
 | `exomedepth` | `envs/exomedepth_env.yml` | ExomeDepth baseline | server |
 
@@ -20,6 +20,10 @@ ECOLE used), samtools 1.21 and htslib 1.21. `cnvkit` uses CNVkit 0.9.8 with samt
 
 The optional package `local-attention` is not installed: the WPCP Performer never uses local
 attention heads, and its import is optional.
+
+`scripts/baselines/run_cnvkit.sh` (`mapfile`) and block 9 of `docs/reproduction_commands.md` (an associative
+array) need bash ≥ 4. macOS's `/bin/bash` is 3.2, so run those on Linux or with a newer bash. The other
+scripts also run on bash 3.2.
 
 ## Create the environments
 
@@ -71,7 +75,7 @@ fails. Outside the `wpcp` checks it uses only the Python standard library.
 
 ## Lock files
 
-The exact environments used for the revision results are saved in `envs/locks/` after the environments
+The exact environments used for the paper's results are saved in `envs/locks/` after the environments
 are created and checked on the server:
 
 ```bash

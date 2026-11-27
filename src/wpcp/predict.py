@@ -24,7 +24,6 @@ import os
 import sys
 import argparse
 import datetime
-import math
 from collections import OrderedDict
 from pathlib import Path
 
@@ -204,7 +203,7 @@ def check_against_run_config(model_path: str, settings: dict):
     with open(config_path, "r", encoding="utf-8") as handle:
         config = json.load(handle)
     trained = config.get("model_settings")
-    if trained is None:  # run_config.json from before the model switches: defaults apply
+    if trained is None:  # run_config.json without model_settings: defaults apply
         train_args = config.get("args", {})
         trained = {
             "tokenizer": train_args.get("tokenizer", "cnn"),
@@ -241,25 +240,19 @@ class RawPredictionDataset(Dataset):
         y_bins: int,
         chunk_size: int,
         include_extreme: bool,
-        preprocess_mode: str = "legacy",
-        original_seq_len: int = 1000,
+        preprocess_mode: str = "postchunk",
         max_tokens: int = 1000,
         input_repr: str = "window",
     ):
-        if input_repr == "ecole" and preprocess_mode != "postchunk":
-            raise ValueError("input_repr='ecole' needs preprocess_mode='postchunk'")
+        if preprocess_mode != "postchunk":
+            raise ValueError("preprocess_mode must be 'postchunk' (chunk, filter by max_tokens, then pad)")
         self.input_repr = input_repr
         self.y_bins = y_bins
         self.chunk_size = chunk_size
-        self.original_seq_len = original_seq_len
         self.max_tokens = max_tokens
         self.include_extreme = include_extreme
         self.preprocess_mode = preprocess_mode
-        self.new_seq_len = (
-            self.max_tokens
-            if self.preprocess_mode == "postchunk"
-            else int(math.ceil(self.original_seq_len / self.chunk_size))
-        )
+        self.new_seq_len = self.max_tokens
 
         self.processed_data = []  # List of tuples: ((rds_tensor, extreme_features), metadata)
         self.stats = {
@@ -281,10 +274,6 @@ class RawPredictionDataset(Dataset):
                 self.stats["skipped_empty"] += 1
                 continue
 
-            if self.preprocess_mode == "legacy" and len(rds_list) > self.original_seq_len:
-                self.stats["skipped_raw_too_long"] += 1
-                continue
-
             raw_signal = np.asarray(rds_list, dtype=np.float32)
             if self.input_repr == "ecole":
                 # ECOLE's input: raw per-position depth; targets longer than max_tokens are not predicted (filled)
@@ -298,7 +287,7 @@ class RawPredictionDataset(Dataset):
                 self.stats["skipped_transform_none"] += 1
                 continue
 
-            if self.preprocess_mode == "postchunk" and len(transformed_signal) > self.max_tokens:
+            if len(transformed_signal) > self.max_tokens:
                 self.stats["skipped_postchunk_too_long"] += 1
                 continue
 
@@ -480,16 +469,13 @@ def main():
     opt_args.add_argument("--num_workers", help="DataLoader num_workers.", type=int, default=4)
     opt_args.add_argument(
         "--preprocess_mode",
-        choices=["legacy", "postchunk"],
-        default="legacy",
-        help="legacy filters raw length before chunking; postchunk chunks first, filters by --max_tokens, then pads.",
+        choices=["postchunk"],
+        default="postchunk",
+        help="Input processing: postchunk (bin, chunk, skip targets with more than --max_tokens tokens, pad); the only mode.",
     )
-    opt_args.add_argument("--original_seq_len", type=int, default=1000, help="Legacy raw RDS length limit before chunking.")
     opt_args.add_argument("--max_tokens", type=int, default=1000, help="Postchunk sequence length after chunking and padding.")
 
     args = parser.parse_args()
-    if args.original_seq_len <= 0:
-        parser.error("--original_seq_len must be > 0")
     if args.max_tokens <= 0:
         parser.error("--max_tokens must be > 0")
 
@@ -510,14 +496,9 @@ def main():
     total_timer = Timer().start()
 
     # Model constants (must match training)
-    if args.preprocess_mode == "postchunk":
-        SEQUENCE_LENGTH = args.max_tokens
-    else:
-        SEQUENCE_LENGTH = int(math.ceil(args.original_seq_len / args.chunk_size))
+    SEQUENCE_LENGTH = args.max_tokens
     PATCH_SIZE, NO_LAYERS, FEATURE_SIZE, NUM_CLASS = 1, 3, 192, 3
 
-    if args.input_repr == "ecole" and args.preprocess_mode != "postchunk":
-        raise SystemExit("--input_repr ecole needs --preprocess_mode postchunk")
     settings = prediction_model_settings(args)
     checked = check_against_run_config(args.model, settings)
     message(f"Model settings: {settings}" + (f" (match {checked})" if checked else " (no run_config.json next to the checkpoint)"))
@@ -592,7 +573,6 @@ def main():
             chunk_size=args.chunk_size,
             include_extreme=args.include_extreme,
             preprocess_mode=args.preprocess_mode,
-            original_seq_len=args.original_seq_len,
             max_tokens=args.max_tokens,
             input_repr=args.input_repr,
         )

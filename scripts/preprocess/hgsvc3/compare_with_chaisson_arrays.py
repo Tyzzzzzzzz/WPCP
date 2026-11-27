@@ -4,8 +4,10 @@
 Six donors are in both benchmarks (HG00513, HG00731, HG00732, NA19238, NA19239, NA19240). Built from
 the same alignments, target file, depth tool and labelling code, their depth rows must equal the
 Chaisson rows. Rows are matched by (chr, start, end) as multisets (duplicate intervals occur), and the
-depth arrays are compared exactly after casting to float64. Labels are not compared (the call sets
-differ), and rows only in the new build are expected (Chaisson drops <INV> rows).
+depth arrays are compared exactly after casting to float64. Chromosome names are compared without a
+leading "chr" (``22`` and ``chr22`` match); each side's naming is recorded in ``chaisson_chr_style`` and
+``new_chr_style`` (``chr``, ``bare`` or ``mixed``). Labels are not compared (the call sets differ), and rows
+only in the new build are expected (Chaisson drops <INV> rows).
 
 Exit code 1 if a donor present on both sides has frac_equal < --min_match.
 """
@@ -33,8 +35,23 @@ COLUMNS = [
     "new_only",
     "chaisson_empty",
     "new_empty",
+    "chaisson_chr_style",
+    "new_chr_style",
     "status",
 ]
+
+
+def norm_chrom(chrom: object) -> str:
+    """Chromosome name without a leading 'chr'/'CHR', so '22' and 'chr22' match."""
+    text = str(chrom)
+    return text[3:] if text[:3].lower() == "chr" else text
+
+
+def chr_style(names) -> str:
+    styles = {"chr" if str(n)[:3].lower() == "chr" else "bare" for n in names}
+    if not styles:
+        return ""
+    return styles.pop() if len(styles) == 1 else "mixed"
 
 
 def read_sample_list(path: Path) -> List[str]:
@@ -49,35 +66,38 @@ def find_array(folders: Sequence[Path], sample: str) -> Optional[Path]:
     return None
 
 
-def load_rows(path: Path, chromosomes: Optional[set]) -> List[Tuple[Tuple[str, int, int], np.ndarray]]:
+def load_rows(path: Path, chromosomes: Optional[set]) -> Tuple[List[Tuple[Tuple[str, int, int], np.ndarray]], str]:
+    """Rows keyed by (normalised chromosome, start, end), and the file's chromosome naming style."""
     data = np.load(path, allow_pickle=True)
     rows = []
+    names = set()
     for row in data:
-        chrom = str(row[1])
+        chrom = norm_chrom(row[1])
         if chromosomes is not None and chrom not in chromosomes:
             continue
+        names.add(str(row[1]))
         depth = np.asarray(row[4], dtype=np.float64).reshape(-1)
         rows.append(((chrom, int(row[2]), int(row[3])), depth))
-    return rows
+    return rows, chr_style(names)
 
 
 def compare_rows(chaisson: List[Tuple[Tuple[str, int, int], np.ndarray]], new: List[Tuple[Tuple[str, int, int], np.ndarray]]) -> Dict[str, object]:
     by_key_new: Dict[Tuple[str, int, int], List[np.ndarray]] = defaultdict(list)
     for key, depth in new:
         by_key_new[key].append(depth)
-    by_key_old: Dict[Tuple[str, int, int], List[np.ndarray]] = defaultdict(list)
+    by_key_chaisson: Dict[Tuple[str, int, int], List[np.ndarray]] = defaultdict(list)
     for key, depth in chaisson:
-        by_key_old[key].append(depth)
+        by_key_chaisson[key].append(depth)
 
     coord_matched = 0
     depth_equal = 0
-    for key, old_list in by_key_old.items():
+    for key, chaisson_list in by_key_chaisson.items():
         new_list = by_key_new.get(key, [])
-        coord_matched += min(len(old_list), len(new_list))
+        coord_matched += min(len(chaisson_list), len(new_list))
         used = [False] * len(new_list)
-        for old_depth in old_list:
+        for chaisson_depth in chaisson_list:
             for j, new_depth in enumerate(new_list):
-                if not used[j] and np.array_equal(old_depth, new_depth):
+                if not used[j] and np.array_equal(chaisson_depth, new_depth):
                     used[j] = True
                     depth_equal += 1
                     break
@@ -115,21 +135,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             samples = read_sample_list(Path(args.samples[0]))
         else:
             samples = list(args.samples)
-    chromosomes = set(args.chromosomes) if args.chromosomes else None
+    chromosomes = {norm_chrom(c) for c in args.chromosomes} if args.chromosomes else None
 
     rows = []
     failed = []
     for sample in samples:
-        old_path = find_array(args.chaisson_dir, sample)
+        chaisson_path = find_array(args.chaisson_dir, sample)
         new_path = find_array([args.new_dir], sample)
-        if old_path is None or new_path is None:
-            side = "missing_chaisson" if old_path is None else "missing_new"
-            if old_path is None and new_path is None:
+        if chaisson_path is None or new_path is None:
+            side = "missing_chaisson" if chaisson_path is None else "missing_new"
+            if chaisson_path is None and new_path is None:
                 side = "missing_both"
             print(f"WARNING: {sample} not found ({side}); not compared.", file=sys.stderr)
             rows.append({"sample": sample, "status": side})
             continue
-        result = compare_rows(load_rows(old_path, chromosomes), load_rows(new_path, chromosomes))
+        chaisson_rows, chaisson_style = load_rows(chaisson_path, chromosomes)
+        new_rows, new_style = load_rows(new_path, chromosomes)
+        result = compare_rows(chaisson_rows, new_rows)
+        result["chaisson_chr_style"], result["new_chr_style"] = chaisson_style, new_style
         frac = result["frac_equal"]
         ok = frac == frac and frac >= args.min_match  # NaN (no Chaisson rows) fails
         result["status"] = "ok" if ok else "below_min_match"

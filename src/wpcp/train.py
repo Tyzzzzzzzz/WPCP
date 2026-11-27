@@ -37,7 +37,6 @@ Design rule requested by the user
 
 import os
 import sys
-import math
 import argparse
 import datetime
 from collections import OrderedDict
@@ -93,7 +92,7 @@ def infer_checkpoint_prefix(init_from: Optional[str], model_variant: Optional[st
 
 def default_config_tag(chunk_size: int, y_bins: Optional[int], input_format: str, max_tokens: int,
                        tokenizer: str = "cnn", input_repr: str = "window", include_extreme: bool = True) -> str:
-    """Today's tag for the default run; suffixes _lin, _ecoleinput, _nostats mark the switches.
+    """Config tag of a run; suffixes _lin, _ecoleinput, _nostats mark the switches.
     With y_bins none the base reads e.g. 3xnoney."""
     base_tag = f"{chunk_size}x{y_bins_label(y_bins)}y"
     tag = f"postchunk{max_tokens}_{base_tag}" if input_format == "postchunk_cached" else base_tag
@@ -107,7 +106,7 @@ def default_config_tag(chunk_size: int, y_bins: Optional[int], input_format: str
 
 
 def model_settings(args) -> Dict[str, object]:
-    """The settings predict.py compares against run_config.json (A5 mismatch guard)."""
+    """The settings predict.py compares against run_config.json."""
     return {
         "tokenizer": args.tokenizer,
         "input_repr": args.input_repr,
@@ -125,25 +124,6 @@ def input_norm_for(input_repr: str):
 def build_epoch_checkpoint_path(output_dir: str, prefix: str, config_tag: str, epoch_number: int) -> str:
     checkpoint_name = f"{prefix}_{config_tag}{epoch_number}ep.pt"
     return os.path.join(output_dir, checkpoint_name)
-
-
-def pad_sequences(sequences, maxlen, dtype=np.float32, padding='post', value=-1.0):
-    """
-    Minimal local sequence-padding helper.
-    Only implements what is used here: fixed maxlen and post-padding.
-    """
-    out = np.full((len(sequences), maxlen), value, dtype=dtype)
-    for i, seq in enumerate(sequences):
-        if seq is None:
-            continue
-        arr = np.asarray(seq, dtype=dtype)
-        length = min(arr.shape[0], maxlen)
-        if length > 0:
-            if padding == 'post':
-                out[i, :length] = arr[:length]
-            else:
-                out[i, -length:] = arr[:length]
-    return out
 
 
 def calculate_metrics(tp_nocall, tp_plus_fp_nocall, tp_duplication, tp_plus_fp_duplication,
@@ -165,68 +145,6 @@ def calculate_metrics(tp_nocall, tp_plus_fp_nocall, tp_duplication, tp_plus_fp_d
 # -----------------------------------------------------------------------------
 # 3. Dataset
 # -----------------------------------------------------------------------------
-class DynamicTransformDataset(Dataset):
-    def __init__(self, root_dir, y_bins, chunk_size, include_extreme, original_seq_len=1000):
-        self.root_dir = root_dir
-        self.y_bins = y_bins
-        self.chunk_size = chunk_size
-        self.original_seq_len = original_seq_len
-        self.include_extreme = include_extreme
-        self.new_seq_len = int(math.ceil(self.original_seq_len / self.chunk_size))
-
-        self.classes = ["nocall", "duplication", "deletion"]
-        self.class_to_idx = {"nocall": 0, "duplication": 1, "deletion": 2}
-        self.samples = self._build_samples()
-
-        if len(self.samples) == 0:
-            raise ValueError(f"No .npy samples found under {self.root_dir}")
-
-    def _build_samples(self):
-        samples = []
-        for class_name in self.classes:
-            class_dir = os.path.join(self.root_dir, class_name)
-            if not os.path.isdir(class_dir):
-                raise ValueError(f"Expected class directory not found: {class_dir}")
-
-            for dirpath, _, filenames in os.walk(class_dir):
-                for filename in sorted(filenames):
-                    if filename.endswith('.npy'):
-                        path = os.path.join(dirpath, filename)
-                        samples.append((path, self.class_to_idx[class_name]))
-        return samples
-
-    def __len__(self):
-        return len(self.samples)
-
-    def __getitem__(self, idx):
-        filepath, label = self.samples[idx]
-        base_data = np.load(filepath, allow_pickle=True)
-
-        raw_signal_padded = base_data[0, :self.original_seq_len]
-        metadata = base_data[0, -5:]
-        raw_signal = raw_signal_padded[raw_signal_padded != -1.0]
-
-        extreme_features = torch.zeros(4, dtype=torch.float32)
-        if len(raw_signal) > 0:
-            if self.include_extreme:
-                extreme_features = torch.from_numpy(raw_depth_stats(raw_signal))
-
-            transformed_signal = transform_exon(list(raw_signal), self.y_bins, self.chunk_size)
-        else:
-            transformed_signal = []
-
-        padded_transformed_signal = pad_sequences(
-            [transformed_signal],
-            maxlen=self.new_seq_len,
-            dtype=np.float32,
-            padding='post',
-            value=-1.0,
-        )[0]
-
-        rds_tensor = torch.from_numpy(np.concatenate([padded_transformed_signal, metadata])).float().unsqueeze(0)
-        return (rds_tensor, extreme_features), label
-
-
 class PostChunkCachedDataset(Dataset):
     """
     Dataset for postchunk cached arrays (cache_format postchunk_rawstats_v2, see features.py).
@@ -236,9 +154,9 @@ class PostChunkCachedDataset(Dataset):
 
     The four stats are computed from the raw read depth of the target when the cache is written.
     __getitem__ returns ((rds_tensor, extreme_features), label) where rds_tensor has shape
-    (1, max_tokens + 5) = tokens followed by the 5 metadata values (unchanged model input), and
+    (1, max_tokens + 5) = tokens followed by the 5 metadata values (the model input), and
     extreme_features are the stored raw-depth stats (zeros without --include_extreme).
-    Old caches without stats (width max_tokens + 5) raise a clear error.
+    Caches without stats (width max_tokens + 5) raise an error.
     """
 
     def __init__(self, root_dir, max_tokens, include_extreme):
@@ -711,7 +629,7 @@ def parse_args():
         '--include_extreme',
         action='store_true',
         help='If set, add the stats token [min, max, mean, var] of the raw read depth of each target '
-             '(both input formats; postchunk caches store these stats, cache_format postchunk_rawstats_v2).',
+             '(stored in the postchunk cache, cache_format postchunk_rawstats_v2).',
     )
     opt_args.add_argument('--num_workers', type=int, default=4, help='Number of DataLoader worker processes.')
     opt_args.add_argument('--tokenizer', choices=TOKENIZERS, default='cnn', help='cnn (default) or linear token embedding.')
@@ -724,11 +642,11 @@ def parse_args():
     )
     opt_args.add_argument(
         '--input_format',
-        choices=['legacy_cached', 'postchunk_cached'],
-        default='legacy_cached',
-        help='legacy_cached filters raw length before chunking; postchunk_cached expects precomputed postchunk padded arrays.',
+        choices=['postchunk_cached'],
+        default='postchunk_cached',
+        help='Training input: postchunk_cached, the class-folder cache written by '
+             'scripts/preprocess/postchunk/preprocess_raw_data_postchunk.py (the only format).',
     )
-    opt_args.add_argument('--original_seq_len', type=int, default=1000, help='Legacy raw RDS length limit before chunking.')
     opt_args.add_argument('--max_tokens', type=int, default=1000, help='Postchunk sequence length after chunking and padding.')
     opt_args.add_argument('--config_tag', type=str, default=None, help='Checkpoint config tag used in per-epoch checkpoint names.')
     opt_args.add_argument('-g', '--gpu', help='Specify GPU ID.', required=False)
@@ -757,8 +675,6 @@ def parse_args():
         parser.error(f'Checkpoint not found: {args.init_from}')
     if args.num_workers < 0:
         parser.error('--num_workers must be >= 0')
-    if args.original_seq_len <= 0:
-        parser.error('--original_seq_len must be > 0')
     if args.max_tokens <= 0:
         parser.error('--max_tokens must be > 0')
 
@@ -811,29 +727,17 @@ if __name__ == "__main__":
         },
     )
 
-    if args.input_format == 'postchunk_cached':
-        SEQUENCE_LENGTH = args.max_tokens
-    else:
-        SEQUENCE_LENGTH = int(math.ceil(args.original_seq_len / args.chunk_size))
+    SEQUENCE_LENGTH = args.max_tokens
     PATCH_SIZE = 1
     NO_LAYERS = 3
     FEATURE_SIZE = 192
     NUM_CLASS = 3
 
-    if args.input_format == 'postchunk_cached':
-        dataset = PostChunkCachedDataset(
-            args.input,
-            max_tokens=args.max_tokens,
-            include_extreme=args.include_extreme,
-        )
-    else:
-        dataset = DynamicTransformDataset(
-            args.input,
-            y_bins=args.y_bins,
-            chunk_size=args.chunk_size,
-            include_extreme=args.include_extreme,
-            original_seq_len=args.original_seq_len,
-        )
+    dataset = PostChunkCachedDataset(
+        args.input,
+        max_tokens=args.max_tokens,
+        include_extreme=args.include_extreme,
+    )
     loader_kwargs = {
         'batch_size': args.batch_size,
         'shuffle': True,

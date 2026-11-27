@@ -1,4 +1,4 @@
-"""A0: pinned environments, pin parser, explicit weights_only, checkpoint loading."""
+"""Pinned environments, pin parser, explicit weights_only, checkpoint loading."""
 from __future__ import annotations
 
 import re

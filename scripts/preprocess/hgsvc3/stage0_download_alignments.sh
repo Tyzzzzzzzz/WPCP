@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# HGSVC3 GRCh38 build, stage 0a: download the IGSR GRCh38 exome CRAMs (+ .crai) and the reference.
+# Stage 0a (alignments): download the IGSR GRCh38 exome CRAMs (+ .crai) listed in a manifest, and the reference.
+# Manifests: `configs/hgsvc3_grch38_exome_crams.tsv` (HGSVC3 build, 32 donors) and
+#            `configs/chaisson_grch38_exome_crams.tsv` (Chaisson baselines, 8 donors).
 # Environment: hgsvc3_build (wget, samtools, md5sum/sha256sum). See docs/benchmark_construction.md.
 #
 #   MANIFEST    manifest TSV (default configs/hgsvc3_grch38_exome_crams.tsv)
@@ -93,6 +95,7 @@ download_sample() {  # sample
 }
 
 if [[ "${1:-}" == "__worker" ]]; then
+  [[ -n "${2:-}" ]] || exit 0   # GNU xargs runs the command once even when its input is empty
   download_sample "$2"
   exit $?
 fi

@@ -10,7 +10,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PYTHON="${PYTHON:-python}"
 BENCHMARK="${BENCHMARK:-chaisson}"
 TOOL="${TOOL:-exomedepth}"
-# HGSVC3 test arrays come from the GRCh38 rebuild (docs/benchmark_construction.md); Chaisson is unchanged.
+# Test arrays: test/hgsvc3_grch38 (HGSVC3) or test/chaisson (Chaisson); see docs/data_format.md.
 if [[ "$BENCHMARK" == "hgsvc3" ]]; then
   DEFAULT_RAW_DATA_DIR="$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy"
 else
@@ -22,7 +22,7 @@ OUTPUT_CSV="${OUTPUT_CSV:-$WPCP_OUTPUT_ROOT/baselines/$BENCHMARK/$TOOL/metrics_s
 
 PREDICTIONS_DIR="${PREDICTIONS_DIR:-}"  # set to score one prediction folder (no <N>ep folder needed)
 RUN_LABEL="${RUN_LABEL:-0}"
-FILL_SUMMARY_CSV="${FILL_SUMMARY_CSV:-}"  # optional fill counts per donor (A8)
+FILL_SUMMARY_CSV="${FILL_SUMMARY_CSV:-}"  # optional fill counts per donor
 FILL_ARGS=()
 if [[ -n "$FILL_SUMMARY_CSV" ]]; then FILL_ARGS=(--fill_summary_csv "$FILL_SUMMARY_CSV"); fi
 if [[ -n "$PREDICTIONS_DIR" ]]; then

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# HGSVC3 GRCh38 build, stage 0b: convert the downloaded CRAMs to indexed BAMs.
+# Stage 0b (alignments): convert the CRAMs listed in a manifest to indexed BAMs.
+# Manifests: `configs/hgsvc3_grch38_exome_crams.tsv` (HGSVC3 build, 32 donors) and
+#            `configs/chaisson_grch38_exome_crams.tsv` (Chaisson baselines, 8 donors).
 # Environment: hgsvc3_build (samtools 1.21). See docs/benchmark_construction.md.
 #
 #   MANIFEST    manifest TSV (default configs/hgsvc3_grch38_exome_crams.tsv)
@@ -9,9 +11,11 @@
 #   JOBS        samples in parallel (default 2)
 #
 # <S>.exome.bam is the name the baseline wrappers expect (BASELINE_BAM_DIR=$ALIGN_ROOT/bam).
-# Checks per sample (written to $ALIGN_ROOT/bam/bam_check.tsv): samtools quickcheck, and the total of
+# Checks per sample (written to $ALIGN_ROOT/bam/checks/<S>.tsv): samtools quickcheck, and the total of
 # `samtools idxstats` columns 3 + 4 must be equal for CRAM and BAM. A BAM that exists and passes is
 # skipped. CRAMs are never deleted.
+# $ALIGN_ROOT/bam/bam_check.tsv collects the checks of every sample converted under this ALIGN_ROOT, from
+# any manifest, sorted by sample. The exit code covers only the samples of the current manifest.
 set -euo pipefail
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
@@ -71,6 +75,7 @@ convert_sample() {  # sample
 }
 
 if [[ "${1:-}" == "__worker" ]]; then
+  [[ -n "${2:-}" ]] || exit 0   # GNU xargs runs the command once even when its input is empty
   convert_sample "$2"
   exit $?
 fi
@@ -91,18 +96,25 @@ mkdir -p "$ALIGN_ROOT/bam/checks"
 status=0
 manifest_rows | cut -f1 | xargs -n 1 -P "$JOBS" bash "$SCRIPT_PATH" __worker || status=$?
 
+# bam_check.tsv: every sample with a check file (all manifests), sorted by sample
 out="$ALIGN_ROOT/bam/bam_check.tsv"
-printf 'sample\tcram_reads\tbam_reads\tequal\tbam_GB\n' > "$out"
+{
+  printf 'sample\tcram_reads\tbam_reads\tequal\tbam_GB\n'
+  find "$ALIGN_ROOT/bam/checks" -maxdepth 1 -name '*.tsv' -exec cat {} + | LC_ALL=C sort -t "$(printf '\t')" -k1,1
+} > "$out"
+echo "Wrote $out"
+
+# pass/fail: only the samples of the current manifest
+bad=""
 missing=""
 while read -r sample; do
-  if [[ -s "$ALIGN_ROOT/bam/checks/$sample.tsv" ]]; then
-    cat "$ALIGN_ROOT/bam/checks/$sample.tsv" >> "$out"
-  else
+  check="$ALIGN_ROOT/bam/checks/$sample.tsv"
+  if [[ ! -s "$check" ]]; then
     missing="$missing $sample"
+  elif [[ "$(cut -f4 "$check")" != "yes" ]]; then
+    bad="$bad $sample"
   fi
 done < <(manifest_rows | cut -f1)
-echo "Wrote $out"
-bad="$(awk -F'\t' 'NR > 1 && $4 != "yes" {print $1}' "$out" | tr '\n' ' ')"
 if [[ "$status" != "0" || -n "${bad// /}" || -n "${missing// /}" ]]; then
   echo "FAILED samples: ${bad}${missing}" >&2
   exit 1

@@ -4,7 +4,30 @@ WPCP benchmark data is organized around raw labeled exon arrays and derived post
 
 ## Chaisson
 
-Chaisson benchmark inputs are raw labeled exon arrays in WPCP format:
+The Chaisson benchmark is the expert-labelled evaluation set used by ECOLE (Chaisson et al., 2019;
+Mandiracioglu et al., 2024). Its arrays were built by ECOLE and are used as distributed.
+
+- **Donors.** 8 donors, split 4/4 as in ECOLE's evaluation: fine-tuning NA19238, NA19239, HG00731 and
+  HG00512; test HG00513, HG00732, HG00733 and NA19240.
+- **Labels.** Each target row carries `<DEL>`, `<DUP>` or `<NO-CALL>` from the expert calls of Chaisson et
+  al. (2019).
+- **Targets.** ECOLE's GRCh38 target file `hglft_genome_64dc_dcbaa0.bed`, the same file as the HGSVC3 copy
+  (sha256 in the HGSVC3 inputs below).
+- **Alignments for the baselines.** `configs/chaisson_grch38_exome_crams.tsv` lists the IGSR GRCh38 exome
+  CRAMs of the 8 donors, used only by ExomeDepth and CNVkit ([baseline_callers.md](baseline_callers.md)).
+  Six donors are also HGSVC3 donors (HG00513, HG00731, HG00732, NA19238, NA19239, NA19240); HG00512 and
+  HG00733 are fetched only for the baselines.
+
+Files:
+
+```text
+$WPCP_DATA_ROOT/finetune/chaisson/raw_labeled_npy/<S>_labeled_data.npy   # 4 fine-tuning donors
+$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy/<S>_labeled_data.npy       # 4 test donors
+$WPCP_DATA_ROOT/reference/chaisson/hglft_genome_64dc_dcbaa0.bed          # target file
+$WPCP_DATA_ROOT/reference/chaisson/Groundtruth_<S>.csv                   # ground-truth calls per donor
+```
+
+Each array row is:
 
 ```text
 [sample, chromosome, start, end, read_depth_sequence, label]
@@ -12,7 +35,7 @@ Chaisson benchmark inputs are raw labeled exon arrays in WPCP format:
 
 The fine-tuning split is converted into postchunk class folders for training. The held-out test split remains as raw per-sample arrays for prediction and coordinate-aware metric computation.
 
-## HGSVC3 (GRCh38 rebuild)
+## HGSVC3 (GRCh38)
 
 HGSVC3 is built from public sources, entirely on GRCh38, with exactly the convention ECOLE used to build
 the Chaisson benchmark: same alignment set, target file, depth tool and labelling code. Both benchmarks
@@ -41,7 +64,7 @@ are therefore made the same way.
 - Label: the first call (file order) on the same chromosome with `call_start <= end` and
   `call_end >= start` (trimmed coordinates, boundaries included); none → `<NO-CALL>`. `<INV>` → row
   dropped; `<INS>` → `<DUP>`.
-- Stage 1 keeps its rules: DEL end = POS + |SVLEN|; INS → `<DUP>` with end = POS + 1; a donor carries a
+- Stage 1 rules: DEL end = POS + |SVLEN|; INS → `<DUP>` with end = POS + 1; a donor carries a
   call if any allele is "1".
 
 ### Steps
@@ -53,7 +76,7 @@ outputs go under `$WPCP_DATA_ROOT/reference/hgsvc3/grch38/`.
 1. **Download** — `scripts/preprocess/hgsvc3/stage0_download_alignments.sh`: CRAM + CRAI per donor into
    `$ALIGN_ROOT/cram/` (md5-checked, 3 tries, resumable; `DRY_RUN=1` prints the URLs), and the reference
    into `$ALIGN_ROOT/reference/` (sha256 recorded, `samtools faidx` check). Log: `download_log.tsv`.
-   `scripts/preprocess/hgsvc3/make_alignment_manifest.py` rebuilds the manifest from the IGSR index for
+   `scripts/preprocess/hgsvc3/make_alignment_manifest.py` writes the manifest from the IGSR index for
    any sample list.
 2. **BAM** — `stage0_cram_to_bam.sh`: `samtools view -b -T <ref>` + `samtools index` into
    `$ALIGN_ROOT/bam/<S>.exome.bam` (samtools 1.21); `bam_check.tsv` records `samtools quickcheck` and equal
@@ -75,10 +98,3 @@ outputs go under `$WPCP_DATA_ROOT/reference/hgsvc3/grch38/`.
    `Finetune_ecole_frontpad/` and `Test_ecole_frontpad/`, used only for ECOLE fine-tuning.
 
 The exact commands are in `docs/reproduction_commands.md`.
-
-### Previous build (kept for the record)
-
-The submitted HGSVC3 benchmark used `stage2_project_to_exome_targets.py` and
-`stage3_make_raw_labeled_npy.py`. Its targets and depth arrays were on GRCh37 while its calls were on
-GRCh38, so positive labels were placed on the wrong exons. These two scripts stay in the repo unchanged
-for the record and are not used by the GRCh38 build; the old HGSVC3 folders are never overwritten.

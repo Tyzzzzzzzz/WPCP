@@ -13,7 +13,7 @@ OUTPUT_CSV="${OUTPUT_CSV:-$WPCP_OUTPUT_ROOT/metrics/wpcp.csv}"
 
 PREDICTIONS_DIR="${PREDICTIONS_DIR:-}"  # set to score one prediction folder (no <N>ep folder needed)
 RUN_LABEL="${RUN_LABEL:-0}"           # written to the ep column with PREDICTIONS_DIR
-FILL_SUMMARY_CSV="${FILL_SUMMARY_CSV:-}"  # optional fill counts per donor (A8)
+FILL_SUMMARY_CSV="${FILL_SUMMARY_CSV:-}"  # optional fill counts per donor
 FILL_ARGS=()
 if [[ -n "$FILL_SUMMARY_CSV" ]]; then FILL_ARGS=(--fill_summary_csv "$FILL_SUMMARY_CSV"); fi
 if [[ -n "$PREDICTIONS_DIR" ]]; then

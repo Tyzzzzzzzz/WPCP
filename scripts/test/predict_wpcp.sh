@@ -24,7 +24,7 @@ if [ -z "${MODEL_VARIANT:-}" ]; then
   esac
 fi
 
-# Model switches (A5): must match training (predict.py checks run_config.json next to the checkpoint).
+# Model switches: must match training (predict.py checks run_config.json next to the checkpoint).
 TOKENIZER="${TOKENIZER:-cnn}"
 INPUT_REPR="${INPUT_REPR:-window}"
 INCLUDE_EXTREME="${INCLUDE_EXTREME:-1}"

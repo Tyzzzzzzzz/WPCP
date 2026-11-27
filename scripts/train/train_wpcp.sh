@@ -18,7 +18,7 @@ EPOCHS="${EPOCHS:-20}"
 BATCH_SIZE="${BATCH_SIZE:-32}"
 NUM_WORKERS="${NUM_WORKERS:-2}"
 LEARNING_RATE="${LEARNING_RATE:-5e-5}"
-# Model switches (A5): TOKENIZER=cnn|linear, INPUT_REPR=window|ecole, INCLUDE_EXTREME=1|0, YB may be "none".
+# Model switches: TOKENIZER=cnn|linear, INPUT_REPR=window|ecole, INCLUDE_EXTREME=1|0, YB may be "none".
 TOKENIZER="${TOKENIZER:-cnn}"
 INPUT_REPR="${INPUT_REPR:-window}"
 INCLUDE_EXTREME="${INCLUDE_EXTREME:-1}"

@@ -1,5 +1,5 @@
-# Copy this file and edit paths for your local system.
-data_root: /path/to/wpcp_data
-output_root: /path/to/wpcp_outputs
-model_root: /path/to/wpcp_checkpoints
-
+# Example values for the environment variables used by every script (README, section 2). Not read by the scripts.
+data_root: /path/to/wpcp_data            # WPCP_DATA_ROOT
+output_root: /path/to/wpcp_outputs       # WPCP_OUTPUT_ROOT
+model_root: /path/to/wpcp_outputs/checkpoints   # WPCP_MODEL_ROOT
+align_root: /path/to/alignments          # WPCP_ALIGN_ROOT (HGSVC3 build and baselines)

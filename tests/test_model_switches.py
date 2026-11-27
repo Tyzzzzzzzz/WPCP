@@ -1,4 +1,4 @@
-"""A5: model switches (tokenizer, ECOLE input, y_bins none) with the default model unchanged."""
+"""Model switches (tokenizer, ECOLE input, y_bins none); the default model equals the v1.0 model."""
 from __future__ import annotations
 
 import io
@@ -23,10 +23,10 @@ PREPROCESS = REPO_ROOT / "scripts" / "preprocess" / "postchunk" / "preprocess_ra
 ECOLE_MEAN, ECOLE_STD = 109.22905835358287, 101.90851300487935
 
 # ---------------------------------------------------------------------------------------------
-# Reference: the model and feature code as they were before A5 (PositionalEmbedding + CNVcaller
-# copied from src/wpcp/train.py after A4; transform_exon / raw_depth_stats / cache layout after A2).
+# Reference: the v1.0 model code, embedded so the test runs without git (PositionalEmbedding and
+# CNVcaller of src/wpcp/train.py in v1.0), v1.0's transform_exon, and a postchunk_rawstats_v2 cache row.
 # ---------------------------------------------------------------------------------------------
-OLD_MODEL_SRC = r'''
+REF_MODEL_SRC = r'''
 class PositionalEmbedding(nn.Module):
     def __init__(self, channels: int):
         super().__init__()
@@ -133,14 +133,14 @@ class CNVcaller(nn.Module):
 '''
 
 
-def old_model_namespace():
+def ref_model_namespace():
     (perf,) = import_isolated(WPCP_SRC, ["performer_pytorch"])
     ns = {"torch": torch, "nn": nn, "Performer": perf.Performer}
-    exec(OLD_MODEL_SRC, ns)
+    exec(REF_MODEL_SRC, ns)
     return ns
 
 
-def old_transform_exon(raw_rds_list, y_bins, chunk_size):
+def ref_transform_exon(raw_rds_list, y_bins, chunk_size):
     if not isinstance(raw_rds_list, (list, np.ndarray)) or len(raw_rds_list) == 0:
         return None
     signal = np.asarray(raw_rds_list, dtype=float)
@@ -156,8 +156,8 @@ def old_transform_exon(raw_rds_list, y_bins, chunk_size):
             for chunk in [quantized_signal[i:i + chunk_size]]]
 
 
-def old_cache_row(rds, start, end, chr_int, y_bins, chunk_size, max_tokens):
-    tokens = np.asarray(old_transform_exon(rds, y_bins, chunk_size), dtype=np.float32)
+def ref_cache_row(rds, start, end, chr_int, y_bins, chunk_size, max_tokens):
+    tokens = np.asarray(ref_transform_exon(rds, y_bins, chunk_size), dtype=np.float32)
     padded = np.full(max_tokens, -1.0, dtype=np.float32)
     padded[: len(tokens)] = tokens
     x = np.asarray(rds, dtype=np.float64)
@@ -229,26 +229,26 @@ def test_1a_default_cache_byte_identical(raw, mods):
         row = np.load(raw["raw"] / f"{sample}_labeled_data.npy", allow_pickle=True)[int(idx)]
         chr_int = 24 if row[1] == "chrX" else int(row[1][3:])
         buf = io.BytesIO()
-        np.save(buf, old_cache_row(row[4], row[2], row[3], chr_int, 30, 3, 1000))
+        np.save(buf, ref_cache_row(row[4], row[2], row[3], chr_int, 30, 3, 1000))
         assert path.read_bytes() == buf.getvalue(), path.name
 
 
-def test_1b_old_checkpoints_load_strict_and_outputs_identical(mods, tmp_path):
-    ns = old_model_namespace()
+def test_1b_v1_0_checkpoints_load_strict_and_outputs_identical(mods, tmp_path):
+    ns = ref_model_namespace()
     for include_extreme in (True, False):
         torch.manual_seed(0)
-        old = ns["CNVcaller"](1000, 1, 3, 192, 3, include_extreme=include_extreme).eval()
+        ref = ns["CNVcaller"](1000, 1, 3, 192, 3, include_extreme=include_extreme).eval()
         torch.manual_seed(0)
         new = mods["model"].CNVcaller(1000, 1, 3, 192, 3, include_extreme=include_extreme).eval()
-        old_sd, new_sd = old.state_dict(), new.state_dict()
-        assert list(old_sd.keys()) == list(new_sd.keys())
-        assert all(torch.equal(old_sd[k], new_sd[k]) for k in old_sd)  # same initial weights for the same seed
-        torch.save(old_sd, tmp_path / "old.pt")
+        ref_sd, new_sd = ref.state_dict(), new.state_dict()
+        assert list(ref_sd.keys()) == list(new_sd.keys())
+        assert all(torch.equal(ref_sd[k], new_sd[k]) for k in ref_sd)  # same initial weights for the same seed
+        torch.save(ref_sd, tmp_path / "ref.pt")
         reloaded = mods["model"].CNVcaller(1000, 1, 3, 192, 3, include_extreme=include_extreme)
-        reloaded.load_state_dict(torch.load(tmp_path / "old.pt", weights_only=False), strict=True)  # trusted: test output
+        reloaded.load_state_dict(torch.load(tmp_path / "ref.pt", weights_only=False), strict=True)  # trusted: test output
         exon, stats = _batch()
         with torch.no_grad():
-            a = old(exon, stats, old.build_attention_mask(exon))
+            a = ref(exon, stats, ref.build_attention_mask(exon))
             b = new(exon, stats, new.build_attention_mask(exon))
         assert torch.equal(a, b)
     for ckpt in sorted((REPO_ROOT / "checkpoints" / "wpcp").rglob("*.pt")):
@@ -269,7 +269,7 @@ def test_2_y_bins_none(mods):
         sig = rng.integers(0, 300, size=n).astype(float)
         for yb in (10, 20, 30, 64):
             for cs in (1, 3, 5):
-                assert f.transform_exon(sig, yb, cs) == old_transform_exon(sig, yb, cs)
+                assert f.transform_exon(sig, yb, cs) == ref_transform_exon(sig, yb, cs)
 
 
 # --------------------------------------------- 3 ---------------------------------------------

@@ -1,8 +1,8 @@
 """The WPCP model, shared by train.py, predict.py and the environment check (one definition).
 
 Contains PositionalEmbedding, CNVcaller (with the tokenizer and input-normalisation switches),
-ResidualBlock, WES2WGSCNN and CNVcallerWithFrozenWESEncoder. Moved unchanged from train.py except for
-the two CNVcaller switches, whose defaults reproduce the submitted model exactly.
+ResidualBlock, WES2WGSCNN and CNVcallerWithFrozenWESEncoder. The two CNVcaller switches default to the WPCP
+architecture of the paper.
 """
 import torch
 import torch.nn as nn
@@ -34,7 +34,7 @@ class CNVcaller(nn.Module):
     WPCP model: tokenizer (CNN by default), optional stats token, chromosome token, coordinate positional
     encoding, 3-layer Performer, classifier on the first token.
 
-    Switches (defaults reproduce the submitted model and load its checkpoints with strict=True):
+    Switches (defaults give the WPCP architecture; its checkpoints load with strict=True):
     - tokenizer="cnn" (Conv1d 1->64->128->embed_dim, attribute rds_embedding_cnn) or "linear"
       (nn.Linear(1, embed_dim) per token, attribute rds_embedding_linear);
     - input_norm=None or (mean, std): normalise valid input positions inside the model (ECOLE input);
@@ -54,7 +54,7 @@ class CNVcaller(nn.Module):
 
         self.pos_emb = PositionalEmbedding(embed_dim)
 
-        # Created at the same point as before, so the default model draws its initial weights identically.
+        # Keep this creation order: with a fixed seed it fixes the initial weights of the default model.
         if tokenizer == "cnn":
             self.rds_embedding_cnn = nn.Sequential(
                 nn.Conv1d(in_channels=1, out_channels=64, kernel_size=3, padding=1),

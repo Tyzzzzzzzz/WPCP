@@ -1,19 +1,20 @@
-# Reproduction commands (revision)
+# Reproduction commands
 
-Draft, finalised with the revision. One copy-paste block per experiment, in the order they are run. Each
-block starts with the environment it needs. Set the roots once per shell:
+The command lines that produce every result in the paper, in the order they are run. Each block starts
+with the environment it needs. Set the roots once per shell:
 
 ```bash
-export WPCP_REPO=/path/to/WPCP            # this repository
-export WPCP_DATA_ROOT=/path/to/wpcp_data   # external data folder
-export WPCP_OUTPUT_ROOT=/path/to/wpcp_outputs
+export WPCP_REPO=/path/to/WPCP                 # this repository
+export WPCP_DATA_ROOT=/path/to/wpcp_data        # external data folder
+export WPCP_OUTPUT_ROOT=/path/to/wpcp_outputs   # an empty folder for everything generated below
 export WPCP_MODEL_ROOT=$WPCP_OUTPUT_ROOT/checkpoints
 export WPCP_CHECKPOINT_ROOT=$WPCP_REPO/checkpoints
-export WPCP_ALIGN_ROOT=/path/to/alignments # CRAMs, BAMs and reference of the HGSVC3 build (not released)
+export WPCP_ALIGN_ROOT=/path/to/alignments      # CRAMs, BAMs and reference (blocks 2 and 9; not in the data release)
 cd "$WPCP_REPO"
-M=$WPCP_MODEL_ROOT/revision                    # models:      $M/<tag>/
-P=$WPCP_OUTPUT_ROOT/revision/predictions       # predictions: $P/<benchmark>/<tag>/
-S=$WPCP_OUTPUT_ROOT/revision/metrics           # metrics:     $S/<benchmark>/<tag>.csv
+M=$WPCP_MODEL_ROOT                     # models:      $M/<tag>/
+P=$WPCP_OUTPUT_ROOT/predictions        # predictions: $P/<benchmark>/<tag>/
+S=$WPCP_OUTPUT_ROOT/metrics            # metrics:     $S/<benchmark>/<tag>.csv
+mkdir -p $M $P $S $WPCP_OUTPUT_ROOT/analysis $WPCP_OUTPUT_ROOT/tables_figures
 ```
 
 ## Run tags
@@ -25,6 +26,7 @@ S=$WPCP_OUTPUT_ROOT/revision/metrics           # metrics:     $S/<benchmark>/<ta
 | WPCP-EXPERT | `wpcp-expert-s1` | `finetune/chaisson/postchunk_3x30_1000_rawstats` |
 | CLIP | `clip-wpcp-expert-s1`, `clip-wpcp-hgsvc3-s1` | as WPCP-EXPERT / seeds |
 | Ablation | `abl-nowindow-s1`, `abl-linear-s1`, `abl-nostats-s1`, `abl-ecolebase-s1` | `finetune/hgsvc3_grch38/ecolepos_1000_rawstats` (no-window and ECOLE-like base), otherwise the (3,30) cache |
+| Evaluated only | `ecole-base`, `ecoleft-expert` (published ECOLE checkpoints); `exomedepth`, `cnvkit` (conventional callers) | — |
 
 - WPCP training adds a config sub-folder, so checkpoints sit at `$M/<tag>/postchunk1000_<cs>x<yb>y[_suffix]/*<N>ep.pt`
   and are found with `ls $M/<tag>/*/*20ep.pt`. ECOLE fine-tuning writes `$M/<tag>/ecole_finetuned_<N>ep.pt`.
@@ -65,7 +67,7 @@ python scripts/preprocess/hgsvc3/stage2_label_targets_ecole.py --depth_dir $G/re
   --targets $G/hglft_genome_64dc_dcbaa0.bed --samples configs/hgsvc3_samples.txt --out_dir $G/Raw_Data --expected_samples 32
 python scripts/preprocess/hgsvc3/compare_with_chaisson_arrays.py --new_dir $G/Raw_Data \
   --chaisson_dir $WPCP_DATA_ROOT/finetune/chaisson/raw_labeled_npy --chaisson_dir $WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy \
-  --out_csv $WPCP_OUTPUT_ROOT/revision/analysis/hgsvc3_vs_chaisson_arrays.csv
+  --out_csv $WPCP_OUTPUT_ROOT/analysis/hgsvc3_vs_chaisson_arrays.csv
 python scripts/preprocess/make_split_folders.py --raw_dir $G/Raw_Data --samples $H/split_finetune_samples.txt \
   --out_dir $WPCP_DATA_ROOT/finetune/hgsvc3_grch38/raw_labeled_npy
 python scripts/preprocess/make_split_folders.py --raw_dir $G/Raw_Data --samples $H/split_test_samples.txt \
@@ -138,7 +140,7 @@ SEED=1 TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000_rawst
   OUTPUT_DIR=$M RUN_TAG=wpcp-expert-s1 scripts/train/train_wpcp.sh
 ```
 
-## 7. CLIP re-fine-tuning (2 runs)
+## 7. CLIP-initialised WPCP (2 runs)
 
 ```bash
 conda activate wpcp
@@ -206,13 +208,21 @@ for b in hgsvc3 chaisson; do
 done
 ```
 
-Conventional baselines (rerun on the GRCh38 BAMs; see [baseline_callers.md](baseline_callers.md)):
+Conventional baselines on both benchmarks, from the GRCh38 alignments (see [baseline_callers.md](baseline_callers.md)).
+The Chaisson donors' alignments are fetched first; the six that are also HGSVC3 donors are already present
+from block 2 and are skipped.
 
 ```bash
+conda activate hgsvc3_build
+MANIFEST=configs/chaisson_grch38_exome_crams.tsv ALIGN_ROOT=$WPCP_ALIGN_ROOT SKIP_REFERENCE=1 \
+  scripts/preprocess/hgsvc3/stage0_download_alignments.sh
+MANIFEST=configs/chaisson_grch38_exome_crams.tsv ALIGN_ROOT=$WPCP_ALIGN_ROOT \
+  REF=$WPCP_ALIGN_ROOT/reference/GRCh38_full_analysis_set_plus_decoy_hla.fa scripts/preprocess/hgsvc3/stage0_cram_to_bam.sh
 export BASELINE_BAM_DIR=$WPCP_ALIGN_ROOT/bam
 export REFERENCE_FASTA=$WPCP_ALIGN_ROOT/reference/GRCh38_full_analysis_set_plus_decoy_hla.fa
 for b in hgsvc3 chaisson; do
   export BASELINE_REFERENCE_SAMPLES=$WPCP_DATA_ROOT/baselines/metadata/$b/reference_samples.txt
+  export TEST_SAMPLES=$WPCP_DATA_ROOT/baselines/metadata/$b/test_samples.txt
   conda activate exomedepth; BENCHMARK=$b scripts/baselines/run_exomedepth.sh
   conda activate cnvkit;     BENCHMARK=$b PROCESSES=8 scripts/baselines/run_cnvkit.sh
   conda activate wpcp
@@ -228,31 +238,26 @@ done
 
 ```bash
 conda activate wpcp
-D=$WPCP_DATA_ROOT; G=$D/reference/hgsvc3/grch38; A=$WPCP_OUTPUT_ROOT/revision/analysis; mkdir -p $A
-# (a) label counts per donor and per set (Table S1, construction table, old vs new HGSVC3 arrays)
+D=$WPCP_DATA_ROOT; H=$D/reference/hgsvc3; G=$H/grch38; A=$WPCP_OUTPUT_ROOT/analysis
+# (a) label counts per donor and per set (Table S1, HGSVC3 construction table)
 python scripts/analysis/label_counts.py \
   --set hgsvc3_train=$D/finetune/hgsvc3_grch38/raw_labeled_npy --set hgsvc3_test=$D/test/hgsvc3_grch38/raw_labeled_npy \
   --set hgsvc3_train20=$D/finetune/hgsvc3_grch38_train20/raw_labeled_npy --set hgsvc3_val5=$D/val/hgsvc3_grch38_val5/raw_labeled_npy \
   --set chaisson_train=$D/finetune/chaisson/raw_labeled_npy --set chaisson_test=$D/test/chaisson/raw_labeled_npy \
-  --set hgsvc3_submitted_train=$D/finetune/hgsvc3/raw_labeled_npy --set hgsvc3_submitted_test=$D/test/hgsvc3/raw_labeled_npy \
   --out $A/label_counts.csv
-# (b) Table 1 on the new arrays; acceptance check: the submitted arrays reproduce the paper's Table 1
+# (b) Table 1: length distribution of the labelled targets
 python scripts/analysis/length_distribution.py \
   --dataset HGSVC3=$D/finetune/hgsvc3_grch38/raw_labeled_npy,$D/test/hgsvc3_grch38/raw_labeled_npy \
   --dataset Chaisson=$D/finetune/chaisson/raw_labeled_npy,$D/test/chaisson/raw_labeled_npy \
-  --out $A/table1_lengths.csv --latex $A/table1_lengths.tex
-python scripts/analysis/length_distribution.py \
-  --dataset HGSVC3_submitted=$D/finetune/hgsvc3/raw_labeled_npy,$D/test/hgsvc3/raw_labeled_npy \
-  --dataset Chaisson=$D/finetune/chaisson/raw_labeled_npy,$D/test/chaisson/raw_labeled_npy \
-  --out $A/table1_lengths_submitted.csv
-# (d) ECOLE-FT-EXPERT reconciliation with the ECOLE paper (predictions before filling)
+  --out $A/table1_length.csv --latex $A/table1_length.tex
+# (c) ECOLE-FT-EXPERT under ECOLE's evaluation protocol (predictions of block 9, before filling)
 python scripts/analysis/ecole_protocol_rescore.py --predictions_dir $P/chaisson/ecoleft-expert \
-  --raw_data_dir $D/test/chaisson/raw_labeled_npy --out $A/chaisson
-# (e) HGSVC3 VCF and construction counts
-python scripts/analysis/hgsvc3_vcf_counts.py --vcf $D/reference/hgsvc3/variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz \
-  --samples $D/reference/hgsvc3/split_finetune_samples.txt $D/reference/hgsvc3/split_test_samples.txt \
+  --raw_data_dir $D/test/chaisson/raw_labeled_npy --out_dir $A
+# (d) HGSVC3 VCF and construction counts
+python scripts/analysis/hgsvc3_vcf_counts.py --vcf $H/variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz \
+  --samples $H/split_finetune_samples.txt $H/split_test_samples.txt \
   --overlap_cases $G/Raw_Data/overlap_cases.csv --build_summary $G/Raw_Data/summary.csv \
-  --chaisson_check $A/hgsvc3_vs_chaisson_arrays.csv --targets $G/hglft_genome_64dc_dcbaa0.bed --out $A/hgsvc3
+  --chaisson_check $A/hgsvc3_vs_chaisson_arrays.csv --targets $G/hglft_genome_64dc_dcbaa0.bed --out_dir $A
 ```
 
 The fill counts of every scored run are written by the evaluators (`FILL_SUMMARY_CSV`, block 9).
@@ -261,14 +266,17 @@ The fill counts of every scored run are written by the evaluators (`FILL_SUMMARY
 
 ```bash
 conda activate wpcp
-T=$WPCP_OUTPUT_ROOT/revision/tables; F=$WPCP_OUTPUT_ROOT/revision/figures
+A=$WPCP_OUTPUT_ROOT/analysis; T=$WPCP_OUTPUT_ROOT/tables_figures
 python scripts/analysis/make_runs_manifest.py --models $M --predictions $P --metrics $S --out $T/runs_manifest.csv --require_all
 python scripts/analysis/aggregate_results.py --manifest $T/runs_manifest.csv --out_dir $T
-python scripts/figures/plot_benchmarks.py --chaisson $T/table_chaisson.csv --hgsvc3 $T/table_hgsvc3.csv --out $F/fig3_benchmarks
-python scripts/figures/plot_stability.py --table $T/table_stability.csv --out $F/fig_stability
-python scripts/figures/plot_clip.py --table $T/table_clip.csv --out $F/fig_clip      # fig_clip_chaisson.*, fig_clip_hgsvc3.*
+python scripts/figures/plot_benchmarks.py --chaisson $T/table_chaisson.csv --hgsvc3 $T/table_hgsvc3.csv --out $T/fig3_benchmarks
+python scripts/figures/plot_stability.py --table $T/table_stability.csv --out $T/fig_stability
+python scripts/figures/plot_clip.py --table $T/table_clip.csv --out $T/fig_clip      # fig_clip_chaisson.*, fig_clip_hgsvc3.*
+cp $A/table1_length.csv $A/table1_length.tex $A/ecole_reconciliation.csv $A/ecole_reconciliation.tex \
+   $A/hgsvc3_construction.csv $A/hgsvc3_construction.tex $T/
 ```
 
-Outputs: `table_{chaisson,hgsvc3,per_seed,ablation,stability,fill,timing,clip}.{csv,tex}`, `environment_check.csv`
-(the script stops if runs used different torch / CUDA / GPU / driver, unless `--allow_mixed_env`), and the
-figures `fig3_benchmarks`, `fig_stability`, `fig_clip_chaisson`, `fig_clip_hgsvc3` (`.pdf` and `.png`).
+`$T` then holds every table and figure of the paper:
+- tables: `table_{chaisson,hgsvc3,per_seed,ablation,stability,fill,timing,clip}.{csv,tex}`, `table1_length.*`, `ecole_reconciliation.*` and `hgsvc3_construction.*`;
+- checks: `runs_manifest.csv` and `environment_check.csv` (the aggregation stops if runs used different torch / CUDA / GPU / driver, unless `--allow_mixed_env`);
+- figures (`.pdf` and `.png`): `fig3_benchmarks`, `fig_stability`, `fig_clip_chaisson` and `fig_clip_hgsvc3`.

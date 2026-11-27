@@ -1,9 +1,8 @@
-"""A4: seeds, deterministic inference (no Performer redraw), run_config/timing JSON files."""
+"""Seeds, deterministic inference (no Performer redraw), run_config/timing JSON files."""
 from __future__ import annotations
 
 import json
 import re
-import shutil
 import subprocess
 import sys
 import textwrap
@@ -13,7 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from repo_utils import ECOLE_SRC, REPO_ROOT, WPCP_SRC, base_version_of
+from repo_utils import ECOLE_SRC, REPO_ROOT, WPCP_SRC
 
 torch = pytest.importorskip("torch")
 
@@ -47,7 +46,7 @@ def data(tmp_path_factory):
     assert res.returncode == 0, res.stderr
     big = root / "big"
     big.mkdir()
-    _raw_file(big / "BIG_labeled_data.npy", "BIG", 1100, 150, seed=9)  # > 1000 targets: the old code would redraw
+    _raw_file(big / "BIG_labeled_data.npy", "BIG", 1100, 150, seed=9)  # > 1000 targets: more than one Performer redraw interval
     return {"root": root, "raw": raw, "cache": root / "cache", "big": big / "BIG_labeled_data.npy"}
 
 
@@ -163,57 +162,6 @@ def test_3_deterministic_prediction(predictions, data):
     assert int(re.search(r"frozen in (\d+) attention modules", log_e).group(1)) > 0
     for folder in ("pred_w1", "pred_e1"):
         assert json.loads((data["root"] / folder / "run_config.json").read_text())["performer_modules_frozen"] == 3
-
-
-def _old_tree(tmp: Path, files, stub_local_attention: bool) -> Path:
-    tmp.mkdir(parents=True)
-    for rel in files:
-        text = base_version_of(rel)
-        if text is None:
-            pytest.skip("pre-change code not available (no git history and WPCP_BASE_REPO not set)")
-        (tmp / Path(rel).name).write_text(text)
-    if stub_local_attention:
-        shutil.copy(ECOLE_SRC / "local_attention.py", tmp / "local_attention.py")  # old WPCP code imports it unconditionally
-    return tmp
-
-
-def test_4_old_behaviour_documented(data, predictions, tmp_path, capsys):
-    """Not pass/fail: documents whether the pre-change prediction code gave different outputs on repeated runs."""
-    old_w = _old_tree(tmp_path / "old_wpcp", ["src/wpcp/predict.py", "src/wpcp/performer_pytorch.py", "src/wpcp/reversible.py"], True)
-    a, _ = _predict_wpcp(old_w, data, tmp_path / "ow1")
-    b, _ = _predict_wpcp(old_w, data, tmp_path / "ow2")
-    old_e = _old_tree(tmp_path / "old_ecole", ["src/baselines/ecole/predict.py", "src/baselines/ecole/ecole_epoch_common.py",
-                                                 "src/baselines/ecole/performer_pytorch.py", "src/baselines/ecole/reversible.py",
-                                                 "src/baselines/ecole/local_attention.py"], False)
-    c, _ = _predict_ecole(old_e, data, tmp_path / "oe1")
-    d, _ = _predict_ecole(old_e, data, tmp_path / "oe2")
-    w_diff = int((a.predicted_label != b.predicted_label).sum())
-    e_diff = int((c.predicted_label != d.predicted_label).sum())
-    w_new = int((a.predicted_label != predictions["w"][0].predicted_label).sum())
-    e_new = int((c.predicted_label != predictions["e"][0].predicted_label).sum())
-    # Labels can hide the effect, so also measure how much one redraw moves the logits of the shipped WPCP model.
-    from repo_utils import import_isolated
-
-    (predict_mod,) = import_isolated(WPCP_SRC, ["predict"])
-    model, _ = predict_mod.load_model_for_inference(str(WPCP_CKPT), "cnvcaller", 1000, 1, 3, 192, 3, True, torch.device("cpu"))
-    torch.manual_seed(0)
-    tokens = torch.randint(0, 30, (64, 1, 1000)).float()
-    tokens[:, :, 300:] = -1
-    exon = torch.cat([tokens, torch.tensor([0, 0, 2_000_300.0, 2_000_000.0, 3.0]).repeat(64, 1).unsqueeze(1)], 2)
-    stats = torch.tensor([10.0, 200.0, 80.0, 900.0]).repeat(64, 1)
-    with torch.no_grad():
-        before = model(exon, stats, model.build_attention_mask(exon))
-        for module in model.modules():
-            if type(module).__name__ == "FastAttention":
-                module.calls_since_last_redraw = torch.tensor(10**6)  # next call redraws (old behaviour)
-        after = model(exon, stats, model.build_attention_mask(exon))
-    logit_diff = float((before - after).abs().max())
-    report = (f"OLD-BEHAVIOUR: WPCP old run1 vs run2 differ on {w_diff}/1100 targets; ECOLE old run1 vs run2 differ on {e_diff}/1100; "
-              f"old run1 vs new (frozen) differ: WPCP {w_new}, ECOLE {e_new}; "
-              f"one redraw changes the shipped WPCP model's logits by up to {logit_diff:.3f}")
-    (data["root"].parent / "old_behaviour.txt").write_text(report + "\n")
-    with capsys.disabled():
-        print("\n" + report)
 
 
 def test_5_json_files(trained, predictions, data):

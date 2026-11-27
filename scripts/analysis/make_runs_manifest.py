@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build runs_manifest.csv for aggregate_results.py from the revision's run tags and folder layout.
+"""Build runs_manifest.csv for aggregate_results.py from the run tags and folder layout of docs/reproduction_commands.md.
 
 Conventions (docs/reproduction_commands.md): models in $M/<tag>/, predictions in $P/<benchmark>/<tag>/,
 metrics in $S/<benchmark>/<tag>.csv with the fill counts in $S/<benchmark>/<tag>.fill.csv; baselines as
 $S/<benchmark>/{exomedepth,cnvkit}.csv. Only runs whose metrics CSV exists are listed (use --require_all to
-stop on a missing run instead), so the same script serves the A9 smoke subsets.
+stop on a missing run instead), so it also works on a subset of the runs.
 
   python scripts/analysis/make_runs_manifest.py --models $M --predictions $P --metrics $S --out runs_manifest.csv
 """
@@ -49,9 +49,9 @@ def first(paths):
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--models", type=Path, required=True, help="$WPCP_MODEL_ROOT/revision")
-    parser.add_argument("--predictions", type=Path, required=True, help="$WPCP_OUTPUT_ROOT/revision/predictions")
-    parser.add_argument("--metrics", type=Path, required=True, help="$WPCP_OUTPUT_ROOT/revision/metrics")
+    parser.add_argument("--models", type=Path, required=True, help="$WPCP_MODEL_ROOT")
+    parser.add_argument("--predictions", type=Path, required=True, help="$WPCP_OUTPUT_ROOT/predictions")
+    parser.add_argument("--metrics", type=Path, required=True, help="$WPCP_OUTPUT_ROOT/metrics")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--require_all", action="store_true", help="Stop if any planned run has no metrics CSV.")
     args = parser.parse_args(argv)

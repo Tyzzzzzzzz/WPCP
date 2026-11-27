@@ -5,7 +5,7 @@ The ECOLE paper (Mandiracioglu et al., Nat. Commun. 2024) reports 68.7% precisio
 ECOLE-FT-EXPERT on the four Chaisson test donors (mean of DEL and DUP). This script re-scores the same
 per-donor predictions (before filling) under protocol variants:
 
-  V0  this paper's scoring: pooled over donors, exact (chr, start, end) match, fill_ecole (must equal B8's row)
+  V0  this paper's scoring: pooled over donors, exact (chr, start, end) match, fill_ecole (equals the run's metrics from evaluate_ecole.sh)
   V1  only targets predicted directly (filled targets not scored)
   V2  targets with empty read depth dropped from scoring
   V3  only targets whose non-zero read-depth length is < 1000
@@ -15,8 +15,9 @@ per-donor predictions (before filling) under protocol variants:
 Filling is always done on all targets (ECOLE's rule: 1 left + 2 right neighbours, weights 1/rank^2);
 variants only change which targets are scored and how donors are combined.
 
-Outputs <out>_ecole_reconciliation.csv / .tex (one row per variant + "Published (ECOLE paper)") and
-<out>_ecole_reconciliation_closest.txt, plus the label counts against the paper's 14,496 DEL / 2,624 DUP.
+Writes into --out_dir: ecole_reconciliation.csv / .tex (one row per variant + "Published (ECOLE paper)") and
+ecole_reconciliation_closest.txt (the closest variant, and the label counts against the paper's 14,496 DEL /
+2,624 DUP).
 """
 from __future__ import annotations
 
@@ -101,7 +102,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="ECOLE-FT-EXPERT protocol reconciliation (V0-V5).")
     parser.add_argument("--predictions_dir", type=Path, required=True, help="Per-donor ECOLE prediction CSVs (before filling).")
     parser.add_argument("--raw_data_dir", type=Path, required=True, help="Raw test arrays (Chaisson test donors).")
-    parser.add_argument("--out", type=Path, required=True, help="Output prefix, e.g. analysis/chaisson")
+    parser.add_argument("--out_dir", type=Path, required=True, help="Output folder (created if missing).")
     args = parser.parse_args(argv)
 
     donors = load_donors(args.predictions_dir, args.raw_data_dir)
@@ -109,10 +110,10 @@ def main(argv=None) -> int:
     published = {"variant": "Published", "description": "Published (ECOLE paper)", **{k: "" for k in COLUMNS[2:]}}
     published.update(PUBLISHED)
 
-    prefix = str(args.out)
-    csv_path, tex_path, txt_path = Path(prefix + "_ecole_reconciliation.csv"), Path(prefix + "_ecole_reconciliation.tex"), \
-        Path(prefix + "_ecole_reconciliation_closest.txt")
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = args.out_dir / "ecole_reconciliation.csv"
+    tex_path = args.out_dir / "ecole_reconciliation.tex"
+    txt_path = args.out_dir / "ecole_reconciliation_closest.txt"
     with csv_path.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=COLUMNS)
         writer.writeheader()

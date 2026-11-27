@@ -1,4 +1,4 @@
-"""A1: HGSVC3 GRCh38 build from source, ECOLE convention (synthetic data only)."""
+"""HGSVC3 GRCh38 build from source, ECOLE convention (synthetic data only)."""
 from __future__ import annotations
 
 import csv
@@ -325,25 +325,22 @@ def test_7_stage1_samples_option(tmp_path):
     mod = _mod("hg_stage1", HG / "stage1_vcf_to_per_sample_cnv_csv.py")
     vcf = tmp_path / "calls.vcf"
     _tiny_vcf(vcf)
-    npy_dir = tmp_path / "npy"
-    npy_dir.mkdir()
-    for s in ("S1", "S3"):
-        np.save(npy_dir / f"{s}.npy", np.zeros(1))
     (tmp_path / "samples.txt").write_text("# two donors\nS3\nS1\n")
-
-    out_a, out_b = tmp_path / "a", tmp_path / "b"
-    mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--npy_dir", str(npy_dir), "--out_dir", str(out_a), "--expected_matched", "2"]))
-    mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--samples", str(tmp_path / "samples.txt"), "--out_dir", str(out_b), "--expected_matched", "2"]))
-    for name in ("S1.csv", "S3.csv", "summary.csv", "matched_samples.txt"):
-        assert (out_a / name).read_text() == (out_b / name).read_text(), name
-    assert not (out_b / "S2.csv").exists()
-    assert (out_a / "S1.csv").read_text().splitlines() == [
+    out = tmp_path / "out"
+    mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--samples", str(tmp_path / "samples.txt"), "--out_dir", str(out)]))
+    assert (out / "matched_samples.txt").read_text() == "S1\nS3\n"  # VCF column order
+    assert not (out / "S2.csv").exists()
+    assert (out / "S1.csv").read_text().splitlines() == [
         "chromosome,exonstart,exonend,projected_cnv", "chr1,1000,1500,<DEL>", "chr1,5000,5001,<DUP>", "chrX,300,350,<DEL>",
     ]
+    assert (out / "S3.csv").read_text().splitlines() == ["chromosome,exonstart,exonend,projected_cnv", "chr1,1000,1500,<DEL>", "chrX,300,350,<DEL>"]
+    assert (out / "summary.csv").read_text().splitlines() == ["sample,num_del,num_dup,total", "S1,2,1,3", "S3,2,0,2"]
 
     (tmp_path / "bad.txt").write_text("S1\nS9\n")
     with pytest.raises(RuntimeError, match="S9"):
-        mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--samples", str(tmp_path / "bad.txt"), "--out_dir", str(tmp_path / "c"), "--expected_matched", "2"]))
+        mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--samples", str(tmp_path / "bad.txt"), "--out_dir", str(tmp_path / "c")]))
+    with pytest.raises(SystemExit):  # --samples is required
+        mod.build_parser().parse_args(["--vcf", str(vcf)])
 
 
 def _md5(path: Path) -> str:
@@ -486,7 +483,7 @@ def test_10_download_reference_with_stub_tools(tmp_path):
     # second run: verified reference is skipped
     assert subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True).returncode == 0
     assert len(calls.read_text().splitlines()) == 3
-    # a damaged .fa (sha256 no longer matches) is fetched again
+    # a damaged .fa (its sha256 differs from the recorded one) is fetched again
     (ref / "GRCh38_full_analysis_set_plus_decoy_hla.fa").write_text("partial")
     assert subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True).returncode == 0
     assert len(calls.read_text().splitlines()) == 6
@@ -536,16 +533,106 @@ def test_11_cram_to_bam_and_depth_with_stub_tools(tmp_path):
     assert res.returncode != 0 and "0.6.6 required" in res.stderr
 
 
-def test_12_stage1_expected_matched_default_with_samples(tmp_path):
-    """With --samples, --expected_matched defaults to the number of listed samples (one-donor mini build in A9)."""
+def test_12_stage1_expected_matched_default(tmp_path):
+    """--expected_matched defaults to the number of listed samples (e.g. a one-donor build)."""
     mod = _mod("hg_stage1_b", HG / "stage1_vcf_to_per_sample_cnv_csv.py")
     vcf = tmp_path / "calls.vcf"
     _tiny_vcf(vcf)
     (tmp_path / "one.txt").write_text("S3\n")
     mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--samples", str(tmp_path / "one.txt"), "--out_dir", str(tmp_path / "o")]))
     assert (tmp_path / "o" / "S3.csv").is_file()
-    npy = tmp_path / "npy"
-    npy.mkdir()
-    np.save(npy / "S1.npy", np.zeros(1))
-    with pytest.raises(RuntimeError, match="Expected 32"):  # unchanged default without --samples
-        mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--npy_dir", str(npy), "--out_dir", str(tmp_path / "p")]))
+    with pytest.raises(RuntimeError, match="Expected 2 matched samples, found 1"):
+        mod.convert(mod.build_parser().parse_args(["--vcf", str(vcf), "--samples", str(tmp_path / "one.txt"),
+                                                   "--out_dir", str(tmp_path / "p"), "--expected_matched", "2"]))
+
+
+def test_13_stage0_workers_exit_0_without_sample(tmp_path):
+    """GNU xargs runs the worker once even on empty input; a worker without a sample must do nothing."""
+    for name in ("stage0_download_alignments.sh", "stage0_cram_to_bam.sh", "stage0_depth_sambamba.sh"):
+        res = subprocess.run(["bash", str(HG / name), "__worker"], capture_output=True, text=True, cwd=str(tmp_path))
+        assert res.returncode == 0, f"{name}: {res.stderr}"
+
+
+def test_14_bam_check_collects_all_manifests(tmp_path):
+    align = tmp_path / "align"
+    (align / "cram").mkdir(parents=True)
+    (align / "reference").mkdir(parents=True)
+    (align / "reference" / "ref.fa").write_text(">chr1\nACGT\n")
+    env, _ = _stub_env(tmp_path, ALIGN_ROOT=str(align), REF=str(align / "reference" / "ref.fa"), JOBS="1")
+    # quickcheck fails for S2, so S2 fails in the first manifest
+    stub = (tmp_path / "bin" / "samtools").read_text().replace(
+        '  quickcheck) [[ -s "$2" ]] ;;', '  quickcheck) [[ -s "$2" && "$2" != *S2.exome.bam ]] ;;')
+    (tmp_path / "bin" / "samtools").write_text(stub)
+
+    def manifest(name, samples):
+        lines = ["sample\tpopulation\tsplit\tcram_file\tsize_GB\tcram_md5\tcrai_md5"]
+        for s in samples:
+            cram = f"{s}.alt_bwamem_GRCh38DH.20150826.YRI.exome.cram"
+            (align / "cram" / cram).write_text("CRAM")
+            lines.append(f"{s}\tYRI\tfinetune\t{cram}\t1\tx\ty")
+        path = tmp_path / name
+        path.write_text("\n".join(lines) + "\n")
+        return path
+
+    first = subprocess.run(["bash", str(HG / "stage0_cram_to_bam.sh")], env=dict(env, MANIFEST=str(manifest("m1.tsv", ["S1", "S2"]))),
+                           capture_output=True, text=True)
+    assert first.returncode == 1 and "S2" in first.stderr
+    second = subprocess.run(["bash", str(HG / "stage0_cram_to_bam.sh")], env=dict(env, MANIFEST=str(manifest("m2.tsv", ["S1", "S3"]))),
+                            capture_output=True, text=True)
+    assert second.returncode == 0, second.stdout + second.stderr  # S2's failure belongs to the first manifest
+    check = pd.read_csv(align / "bam" / "bam_check.tsv", sep="\t")
+    assert list(check["sample"]) == ["S1", "S2", "S3"]
+    assert list(check["equal"]) == ["yes", "no (quickcheck failed)", "yes"]
+
+
+def test_15_compare_normalises_chromosome_names(tmp_path):
+    cmp_mod = _mod("hg_compare_chr", HG / "compare_with_chaisson_arrays.py")
+    _, depth_dir, _, calls = write_inputs(tmp_path)
+    built = run_stage2(tmp_path, calls, depth_dir, "stage1", "new")  # chr-prefixed names
+    data = np.load(built / "S1_labeled_data.npy", allow_pickle=True)
+    bare = data.copy()
+    bare[:, 1] = [str(c)[3:] for c in data[:, 1]]
+    chaisson = tmp_path / "chaisson_bare"
+    chaisson.mkdir()
+    np.save(chaisson / "S1_labeled_data.npy", bare)
+    out_csv = tmp_path / "cmp.csv"
+    assert cmp_mod.main(["--new_dir", str(built), "--chaisson_dir", str(chaisson), "--samples", "S1", "--out_csv", str(out_csv)]) == 0
+    row = pd.read_csv(out_csv).iloc[0]
+    assert row.frac_equal == 1.0 and row.coord_matched == 8
+    assert (row.chaisson_chr_style, row.new_chr_style) == ("bare", "chr")
+    # --chromosomes accepts either form
+    assert cmp_mod.main(["--new_dir", str(built), "--chaisson_dir", str(chaisson), "--samples", "S1", "--out_csv", str(out_csv),
+                         "--chromosomes", "2"]) == 0
+    assert pd.read_csv(out_csv).iloc[0].chaisson_rows == 1
+    mixed = bare.copy()
+    mixed[0, 1] = "chr" + str(mixed[0, 1])
+    np.save(chaisson / "S1_labeled_data.npy", mixed)
+    assert cmp_mod.main(["--new_dir", str(built), "--chaisson_dir", str(chaisson), "--samples", "S1", "--out_csv", str(out_csv)]) == 0
+    assert pd.read_csv(out_csv).iloc[0].chaisson_chr_style == "mixed"
+
+
+def test_16_chaisson_manifest():
+    def rows(path):
+        lines = [l for l in path.read_text().splitlines() if l and not l.startswith("#")]
+        header = lines[0].split("\t")
+        return lines[0], {r.split("\t")[0]: dict(zip(header, r.split("\t"))) for r in lines[1:]}
+    c_header, chaisson = rows(REPO_ROOT / "configs" / "chaisson_grch38_exome_crams.tsv")
+    h_header, hgsvc3 = rows(REPO_ROOT / "configs" / "hgsvc3_grch38_exome_crams.tsv")
+    assert c_header == h_header
+    assert len(chaisson) == 8
+    assert all(len(r[k]) == 32 and all(ch in "0123456789abcdef" for ch in r[k]) for r in chaisson.values() for k in ("cram_md5", "crai_md5"))
+    assert {s for s, r in chaisson.items() if r["split"] == "finetune"} == {"NA19238", "NA19239", "HG00731", "HG00512"}
+    assert {s for s, r in chaisson.items() if r["split"] == "test"} == {"HG00513", "HG00732", "HG00733", "NA19240"}
+    shared = set(chaisson) & set(hgsvc3)
+    assert shared == {"HG00513", "HG00731", "HG00732", "NA19238", "NA19239", "NA19240"}
+    for s in shared:
+        assert all(chaisson[s][k] == hgsvc3[s][k] for k in ("cram_file", "size_GB", "cram_md5", "crai_md5")), s
+
+
+def test_17_download_dry_run_chaisson_manifest(tmp_path):
+    env = dict(os.environ, ALIGN_ROOT=str(tmp_path / "align"), DRY_RUN="1", SKIP_REFERENCE="1",
+               MANIFEST=str(REPO_ROOT / "configs" / "chaisson_grch38_exome_crams.tsv"))
+    res = subprocess.run(["bash", str(HG / "stage0_download_alignments.sh")], env=env, capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    urls = res.stdout.split()
+    assert len(urls) == 16 and all(u.startswith("https://ftp.1000genomes.ebi.ac.uk/") for u in urls)

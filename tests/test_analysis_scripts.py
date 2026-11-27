@@ -1,4 +1,4 @@
-"""A8: analysis, table and figure scripts (synthetic data only)."""
+"""Analysis, table and figure scripts (synthetic data only)."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from repo_utils import REPO_ROOT, base_version_of, load_module_from_path
+from repo_utils import REPO_ROOT, load_module_from_path, v1_0_version_of
 
 ANALYSIS = REPO_ROOT / "scripts" / "analysis"
 FIGURES = REPO_ROOT / "scripts" / "figures"
@@ -94,7 +94,7 @@ def test_2_fill_counts_and_unchanged_metrics(kind, expected_pred, tmp_path):
     _evaluate(script, ["--outputs_root", str(preds.parent), "--raw_data_dir", str(raw), "--output_csv", str(plain)])
     _evaluate(script, ["--outputs_root", str(preds.parent), "--raw_data_dir", str(raw), "--output_csv", str(with_fill),
                        "--fill_summary_csv", str(fill)])
-    assert plain.read_bytes() == with_fill.read_bytes()  # metric CSV unchanged by the new option
+    assert plain.read_bytes() == with_fill.read_bytes()  # metric CSV is the same with or without the option
     f = pd.read_csv(fill)
     total = f[f["sample"] == "TOTAL"].iloc[0]
     assert (total.raw_rows, total.predicted_directly, total.filled) == (6, 4, 2)
@@ -105,14 +105,14 @@ def test_2_fill_counts_and_unchanged_metrics(kind, expected_pred, tmp_path):
     _evaluate(script, ["--outputs_root", str(complete.parent), "--raw_data_dir", str(raw), "--output_csv", str(tmp_path / "b.csv"),
                        "--fill_summary_csv", str(tmp_path / "bf.csv")])
     assert pd.read_csv(tmp_path / "bf.csv").filled.tolist() == [0, 0]
-    # identical to the evaluator of the submitted release, if available
+    # identical to the evaluator of v1.0, if available
     rel = "src/wpcp/evaluate.py" if kind == "wpcp" else "src/baselines/ecole/evaluate.py"
-    old = base_version_of(rel)
-    if old is not None:
-        old_script = tmp_path / "old_evaluate.py"
-        old_script.write_text(old)
-        _evaluate(old_script, ["--outputs_root", str(preds.parent), "--raw_data_dir", str(raw), "--output_csv", str(tmp_path / "old.csv")])
-        assert (tmp_path / "old.csv").read_bytes() == plain.read_bytes()
+    v1_0 = v1_0_version_of(rel)
+    if v1_0 is not None:
+        v1_0_script = tmp_path / "v1_0_evaluate.py"
+        v1_0_script.write_text(v1_0)
+        _evaluate(v1_0_script, ["--outputs_root", str(preds.parent), "--raw_data_dir", str(raw), "--output_csv", str(tmp_path / "v1_0.csv")])
+        assert (tmp_path / "v1_0.csv").read_bytes() == plain.read_bytes()
 
 
 # --------------------------------------------------------------------------------------------- 3
@@ -133,8 +133,9 @@ def test_3_ecole_protocol_rescore(tmp_path):
                 out.append({"chr": "chr1", "start": 1000 * i, "end": 1000 * i + length, "predicted_label": pred, "semi_ground_truth_label": lab})
         save_rows(raw / f"{sample}_labeled_data.npy", rows)
         pd.DataFrame(out).to_csv(preds / f"{sample}_labeled_data.csv", index=False)
-    assert mod("ecole_protocol_rescore").main(["--predictions_dir", str(preds), "--raw_data_dir", str(raw), "--out", str(tmp_path / "x")]) == 0
-    rec = pd.read_csv(tmp_path / "x_ecole_reconciliation.csv").set_index("variant")
+    assert mod("ecole_protocol_rescore").main(["--predictions_dir", str(preds), "--raw_data_dir", str(raw), "--out_dir", str(tmp_path / "x")]) == 0
+    rec = pd.read_csv(tmp_path / "x" / "ecole_reconciliation.csv").set_index("variant")
+    assert (tmp_path / "x" / "ecole_reconciliation.tex").is_file()
     ev = tmp_path / "ev.csv"
     _evaluate(REPO_ROOT / "src/baselines/ecole/evaluate.py", ["--predictions_dir", str(preds), "--raw_data_dir", str(raw), "--output_csv", str(ev)])
     row = pd.read_csv(ev).iloc[0]
@@ -144,7 +145,7 @@ def test_3_ecole_protocol_rescore(tmp_path):
     assert set(rec.index) == {"V0", "V1", "V2", "V3", "V4", "V5", "Published"}
     assert rec.loc["Published", "precision_overall"] == 0.687 and rec.loc["Published", "recall_overall"] == 0.496
     assert rec.loc["V2", "n_scored"] < rec.loc["V0", "n_scored"] and rec.loc["V3", "n_scored"] < rec.loc["V0", "n_scored"]
-    txt = (tmp_path / "x_ecole_reconciliation_closest.txt").read_text()
+    txt = (tmp_path / "x" / "ecole_reconciliation_closest.txt").read_text()
     assert "Closest to the published numbers" in txt and "14,496" in txt
 
 
@@ -290,8 +291,8 @@ def test_6_hgsvc3_vcf_counts(tmp_path, with_mei):
     (tmp_path / "targets.bed").write_text("chr1\t1\t5\nchr1\t1\t5\nchr2\t7\t9")
     assert mod("hgsvc3_vcf_counts").main(["--vcf", str(vcf), "--samples", str(tmp_path / "train.txt"), str(tmp_path / "test.txt"),
                                           "--overlap_cases", str(tmp_path / "oc.csv"), "--build_summary", str(tmp_path / "summary.csv"),
-                                          "--targets", str(tmp_path / "targets.bed"), "--out", str(tmp_path / "o")]) == 0
-    out = pd.read_csv(tmp_path / "o_hgsvc3_construction.csv", dtype=str)
+                                          "--targets", str(tmp_path / "targets.bed"), "--out_dir", str(tmp_path / "o")]) == 0
+    out = pd.read_csv(tmp_path / "o" / "hgsvc3_construction.csv", dtype=str)
     get = lambda item, split="all": out[(out["item"] == item) & (out["split"] == split)]["value"].iloc[0]  # noqa: E731
     assert get("records SVTYPE=DEL") == "2" and get("records SVTYPE=INS") == "2" and get("records total") == "4"
     assert get("records carried by >=1 of the 2 donors, SVTYPE=DEL") == "1" and get("records carried by >=1 of the 2 donors, SVTYPE=INS") == "2"
@@ -300,7 +301,7 @@ def test_6_hgsvc3_vcf_counts(tmp_path, with_mei):
     assert get("intervals appearing more than once") == "1" and get("rows in repeated intervals") == "2" and get("target rows") == "3"
     mei_value = get("DUP label rows whose INS carries an MEI/repeat tag", "train")
     assert mei_value == ("1" if with_mei else "not annotated in the release")
-    assert (tmp_path / "o_hgsvc3_construction.tex").is_file()
+    assert (tmp_path / "o" / "hgsvc3_construction.tex").is_file()
 
 
 def test_7_make_runs_manifest(tmp_path):

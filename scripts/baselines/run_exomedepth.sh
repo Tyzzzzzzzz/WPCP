@@ -16,7 +16,7 @@ BAM_DIR="${BAM_DIR:-$BASELINE_BAM_DIR}"
 # ExomeDepth GC-content extraction for target BEDs with boundary issues.
 REFERENCE_FASTA="${REFERENCE_FASTA-}"
 REFERENCE_SAMPLES="${REFERENCE_SAMPLES:-${BASELINE_REFERENCE_SAMPLES:-}}"
-# HGSVC3 test arrays come from the GRCh38 rebuild (docs/benchmark_construction.md); Chaisson is unchanged.
+# Test arrays: test/hgsvc3_grch38 (HGSVC3) or test/chaisson (Chaisson); see docs/data_format.md.
 if [[ "$BENCHMARK" == "hgsvc3" ]]; then
   DEFAULT_RAW_DATA_DIR="$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy"
 else
@@ -55,19 +55,11 @@ FORMULA="${FORMULA:-}"
 TEST_SAMPLES="${TEST_SAMPLES:-}"
 
 make_sample_list_from_raw() {
-  local raw_dir="$1"
-  local out_file="$2"
-  python - "$raw_dir" "$out_file" <<'PY'
-from pathlib import Path
-import sys
-raw_dir = Path(sys.argv[1])
-out_file = Path(sys.argv[2])
-paths = sorted(raw_dir.glob('*_labeled_data.npy'))
-if not paths:
-    raise SystemExit(f'No *_labeled_data.npy files found under {raw_dir}')
-out_file.parent.mkdir(parents=True, exist_ok=True)
-out_file.write_text('\n'.join(path.name.removesuffix('_labeled_data.npy') for path in paths) + '\n')
-PY
+  local raw_dir="$1" out_file="$2" names
+  names="$(find -H "$raw_dir" -maxdepth 1 -name '*_labeled_data.npy' -exec basename {} _labeled_data.npy \; | LC_ALL=C sort)"
+  [[ -n "$names" ]] || { echo "No *_labeled_data.npy files found under $raw_dir" >&2; exit 1; }
+  mkdir -p "$(dirname "$out_file")"
+  printf '%s\n' "$names" > "$out_file"
 }
 
 if [[ -z "$TEST_SAMPLES" ]]; then

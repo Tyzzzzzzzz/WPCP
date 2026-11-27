@@ -1,0 +1,11 @@
+sample	population	split	cram_file	size_GB	cram_md5	crai_md5
+HG00512	CHS	finetune	HG00512.alt_bwamem_GRCh38DH.20150826.CHS.exome.cram	3.38	132ae1f2417d2e9c24b018662947aeb0	005603808230e54993dbd8369ee50975
+HG00513	CHS	test	HG00513.alt_bwamem_GRCh38DH.20150826.CHS.exome.cram	3.18	938408ada4998482596b24384bb9c42a	3df0d985901114415f1bb730c3b28a6f
+HG00731	PUR	finetune	HG00731.alt_bwamem_GRCh38DH.20150826.PUR.exome.cram	13.17	7ce15828630ae73541cc161606d58a83	8e14b8c34f3d1ca1c6ed6457ed5b8347
+HG00732	PUR	test	HG00732.alt_bwamem_GRCh38DH.20150826.PUR.exome.cram	12.47	0a742d42ef4fc108419160246d556fd2	b1c088de718846576d8c331e624eb95a
+HG00733	PUR	test	HG00733.alt_bwamem_GRCh38DH.20150826.PUR.exome.cram	4.12	ceaaa2c8ae5a297803a98a31e7dac8a3	abec0011b618095b8fc721addcb61a51
+NA19238	YRI	finetune	NA19238.alt_bwamem_GRCh38DH.20150826.YRI.exome.cram	6.23	0b08a330991bcd24f5cf588b1f883d8a	95a606b8d6a95b44881015d2018a4c76
+NA19239	YRI	finetune	NA19239.alt_bwamem_GRCh38DH.20150826.YRI.exome.cram	2.66	264769ed107cd6ce16aa1dde2c58b922	344374fd789fe1eb09673c0f3b78a58b
+NA19240	YRI	test	NA19240.alt_bwamem_GRCh38DH.20150826.YRI.exome.cram	4.12	35d156bf0b80dc011f383f2157ca66ff	e2e6ff95182690c27f75c8d862449446
+# URL: https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/data/<population>/<sample>/exome_alignment/<cram_file> ; index = same URL + .crai
+# Source: 1000genomes.exome.GRCh38DH.alignment.index (2,692 samples, dated 2015-11-19); sizes from HTTP HEAD on 2026-11-27; total 49.3 GB (HG00513, HG00731, HG00732, NA19238, NA19239, NA19240 are also in hgsvc3_grch38_exome_crams.tsv)

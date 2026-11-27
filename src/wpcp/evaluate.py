@@ -78,7 +78,7 @@ def parse_args() -> argparse.Namespace:
         "--fill_summary_csv",
         default=None,
         help="Optional CSV with fill counts: one row per donor plus TOTAL (per evaluated folder). "
-        "The metric CSV is unchanged.",
+        "The metric CSV is the same with or without this option.",
     )
     return parser.parse_args()
 

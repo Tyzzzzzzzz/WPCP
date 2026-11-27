@@ -1,4 +1,4 @@
-"""A7: pipeline and docs fixes."""
+"""Prediction and evaluation wrappers, CLIP-initialised training defaults."""
 from __future__ import annotations
 
 import os
@@ -91,9 +91,10 @@ def test_2b_wrappers_pass_predictions_dir(fake_python, tmp_path):
     assert "--outputs_root" in lines and "--predictions_dir" not in lines
 
 
-def test_3_no_zenodo_in_docs():
-    res = subprocess.run(["grep", "-ri", "zenodo", str(REPO_ROOT / "docs"), str(REPO_ROOT / "README.md")], capture_output=True, text=True)
-    assert res.stdout == "", res.stdout
+def test_3_readme_names_hugging_face_dataset():
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "tyzzzzzzzz/WPCP_Benchmark_Dataset" in readme
+    assert "https://huggingface.co/datasets/tyzzzzzzzz/WPCP_Benchmark_Dataset" in readme
 
 
 def test_4_clip_init_default_and_configs(fake_python, tmp_path):

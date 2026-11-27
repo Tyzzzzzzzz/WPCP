@@ -1,6 +1,6 @@
 # Lock files
 
-These files record the exact environments used to produce the revision results. They are made on
+These files record the exact environments used to produce the paper's results. They are made on
 the server after the four environments are created and pass `scripts/env/check_env.py`
 (see `docs/environments.md`):
 

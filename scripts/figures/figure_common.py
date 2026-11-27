@@ -1,4 +1,4 @@
-"""Matplotlib setup and helpers shared by the revision figure scripts."""
+"""Matplotlib setup and helpers shared by the figure scripts."""
 from __future__ import annotations
 
 import os

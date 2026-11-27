@@ -36,26 +36,26 @@ def import_isolated(src_dir: Path, names: Sequence[str]) -> List[ModuleType]:
     return check_env_module().import_isolated(Path(src_dir), names)  # type: ignore[attr-defined]
 
 
-# Commit of the submitted release; older versions of a file are read from it for "unchanged output" tests.
-BASE_COMMIT = "a5f1179"
+# release v1.0 (the submitted manuscript); the regression tests read the v1.0 version of a file from it.
+V1_0_COMMIT = "a5f1179"
 
 
-def base_version_of(relpath: str):
-    """Text of ``relpath`` at BASE_COMMIT, or None if it cannot be found.
+def v1_0_version_of(relpath: str):
+    """Text of ``relpath`` in release v1.0 (commit V1_0_COMMIT), or None if it cannot be found.
 
-    Tries ``git show BASE_COMMIT:relpath`` in this checkout, then a checkout of the submitted release
-    named by the environment variable ``WPCP_BASE_REPO``.
+    Tries ``git show V1_0_COMMIT:relpath`` in this checkout, then a v1.0 checkout named by the environment
+    variable ``WPCP_V1_0_REPO``.
     """
     import os
     import subprocess
 
     try:
-        out = subprocess.run(["git", "-C", str(REPO_ROOT), "show", f"{BASE_COMMIT}:{relpath}"],
+        out = subprocess.run(["git", "-C", str(REPO_ROOT), "show", f"{V1_0_COMMIT}:{relpath}"],
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
         return out.stdout.decode("utf-8")
     except (OSError, subprocess.CalledProcessError):
         pass
-    base = os.environ.get("WPCP_BASE_REPO")
-    if base and (Path(base) / relpath).is_file():
-        return (Path(base) / relpath).read_text(encoding="utf-8")
+    v1_0_repo = os.environ.get("WPCP_V1_0_REPO")
+    if v1_0_repo and (Path(v1_0_repo) / relpath).is_file():
+        return (Path(v1_0_repo) / relpath).read_text(encoding="utf-8")
     return None

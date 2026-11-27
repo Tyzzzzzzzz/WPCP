@@ -6,20 +6,25 @@ The WPCP data archive includes precomputed ExomeDepth and CNVkit outputs under `
 
 ## Inputs per benchmark
 
-- **HGSVC3 (GRCh38 rebuild).** The IGSR GRCh38 exome alignments of the 32 donors, converted from CRAM to
-  BAM by `scripts/preprocess/hgsvc3/stage0_cram_to_bam.sh` (`BASELINE_BAM_DIR=$WPCP_ALIGN_ROOT/bam`, files
-  `<S>.exome.bam`), the reference `GRCh38_full_analysis_set_plus_decoy_hla.fa`, and ECOLE's GRCh38 target
+- **HGSVC3.** The IGSR GRCh38 exome alignments of the 32 donors (`configs/hgsvc3_grch38_exome_crams.tsv`),
+  converted to BAM by `scripts/preprocess/hgsvc3/stage0_cram_to_bam.sh` (`BASELINE_BAM_DIR=$WPCP_ALIGN_ROOT/bam`,
+  files `<S>.exome.bam`), the reference `GRCh38_full_analysis_set_plus_decoy_hla.fa`, and ECOLE's GRCh38 target
   file `$WPCP_DATA_ROOT/reference/hgsvc3/grch38/hglft_genome_64dc_dcbaa0.bed`. The reference panel is
   `$WPCP_DATA_ROOT/baselines/metadata/hgsvc3/reference_samples.txt` (the 25 training donors); the test
-  arrays are `$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy`.
-- **Chaisson.** The same alignment set (IGSR GRCh38 exome alignments converted to BAM, with
-  `GRCh38_full_analysis_set_plus_decoy_hla.fa`) and the same target file
-  `$WPCP_DATA_ROOT/reference/chaisson/hglft_genome_64dc_dcbaa0.bed` (confirmed in B1). The reference panel is
-  `$WPCP_DATA_ROOT/baselines/metadata/chaisson/reference_samples.txt`; the test arrays are
-  `$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy`.
+  arrays are `$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy` (7 donors).
+- **Chaisson.**
+  - The IGSR GRCh38 exome alignments of the 8 Chaisson donors (`configs/chaisson_grch38_exome_crams.tsv`).
+    Six of them are also HGSVC3 donors; HG00512 and HG00733 are fetched only for the baselines.
+  - Converted to BAM with the same scripts, the same reference and ECOLE's target file.
+    `$WPCP_DATA_ROOT/reference/chaisson/hglft_genome_64dc_dcbaa0.bed` is the same file as the HGSVC3 copy
+    (sha256 `73e643d3…`).
+  - Panel and test lists: `$WPCP_DATA_ROOT/baselines/metadata/chaisson/`; the test arrays are
+    `$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy`.
 
 For both benchmarks the panel file is passed as `BASELINE_REFERENCE_SAMPLES`
-(`$WPCP_DATA_ROOT/baselines/metadata/<benchmark>/reference_samples.txt`).
+(`$WPCP_DATA_ROOT/baselines/metadata/<benchmark>/reference_samples.txt`). `TEST_SAMPLES` is
+`baselines/metadata/<benchmark>/test_samples.txt`. If it is not set, the wrappers list the donors of the
+benchmark's test arrays (`test/chaisson/raw_labeled_npy`, `test/hgsvc3_grch38/raw_labeled_npy`).
 
 ## Precomputed Outputs
 
@@ -36,24 +41,28 @@ $WPCP_DATA_ROOT/baselines/metadata/{benchmark}/
 
 Use these files to inspect the reported conventional-caller predictions and metrics without rerunning ExomeDepth or CNVkit. WPCP and ECOLE predictions are generated from the release scripts and included checkpoints.
 
+Check: scoring `standard_predictions/baseline_1ep` with `evaluate_baseline_calls.sh` (`PREDICTIONS_DIR=…/baseline_1ep RUN_LABEL=1`) reproduces `metrics_standard.csv`.
+
 ## Inputs
 
 Required environment variables:
 
 ```bash
+BENCHMARK=hgsvc3   # or chaisson
 export WPCP_REPO=/path/to/WPCP
 export WPCP_DATA_ROOT=/path/to/wpcp_data
 export WPCP_OUTPUT_ROOT=/path/to/wpcp_outputs
-export WPCP_ALIGN_ROOT=/path/to/alignments          # made by the HGSVC3 build (stage 0)
+export WPCP_ALIGN_ROOT=/path/to/alignments          # stage-0 alignments (CRAMs, BAMs, reference)
 export BASELINE_BAM_DIR=$WPCP_ALIGN_ROOT/bam
 export REFERENCE_FASTA=$WPCP_ALIGN_ROOT/reference/GRCh38_full_analysis_set_plus_decoy_hla.fa
-export BASELINE_REFERENCE_SAMPLES=$WPCP_DATA_ROOT/baselines/metadata/<benchmark>/reference_samples.txt
+export BASELINE_REFERENCE_SAMPLES=$WPCP_DATA_ROOT/baselines/metadata/$BENCHMARK/reference_samples.txt
+export TEST_SAMPLES=$WPCP_DATA_ROOT/baselines/metadata/$BENCHMARK/test_samples.txt
 cd "$WPCP_REPO"
 ```
 
 `BASELINE_BAM_DIR` must contain files named `SAMPLE.exome.bam` and `SAMPLE.exome.bam.bai`.
 
-`BASELINE_REFERENCE_SAMPLES` is a newline-delimited list of normal/reference samples used by ExomeDepth and CNVkit. Test samples are inferred from the benchmark's test raw arrays (`test/chaisson/raw_labeled_npy`, `test/hgsvc3_grch38/raw_labeled_npy`) unless `TEST_SAMPLES` is set explicitly.
+`BASELINE_REFERENCE_SAMPLES` is a newline-delimited list of normal/reference samples used by ExomeDepth and CNVkit. `TEST_SAMPLES` is `baselines/metadata/<benchmark>/test_samples.txt`. If it is not set, the wrappers list the donors of the benchmark's test arrays (`test/chaisson/raw_labeled_npy`, `test/hgsvc3_grch38/raw_labeled_npy`).
 
 Default target BEDs are:
 
@@ -91,25 +100,25 @@ If using `conda run` instead of activation, set `CNVKIT`, `SAMTOOLS`, or `RSCRIP
 Run native caller:
 
 ```bash
-BENCHMARK=chaisson scripts/baselines/run_exomedepth.sh
+BENCHMARK=$BENCHMARK scripts/baselines/run_exomedepth.sh
 ```
 
 Project calls to standard exon rows:
 
 ```bash
-BENCHMARK=chaisson TOOL=exomedepth   scripts/baselines/project_baseline_calls_to_standard.sh
+BENCHMARK=$BENCHMARK TOOL=exomedepth   scripts/baselines/project_baseline_calls_to_standard.sh
 ```
 
 Evaluate projected predictions:
 
 ```bash
-BENCHMARK=chaisson TOOL=exomedepth   scripts/baselines/evaluate_baseline_calls.sh
+BENCHMARK=$BENCHMARK TOOL=exomedepth   scripts/baselines/evaluate_baseline_calls.sh
 ```
 
-Repeat with `BENCHMARK=hgsvc3` for HGSVC3. If ExomeDepth fails during GC-content extraction because a target BED has out-of-bound intervals relative to the FASTA, disable FASTA covariates for that run:
+For the other benchmark, set `BENCHMARK` and the two lists again (Inputs). If ExomeDepth fails during GC-content extraction because a target BED has out-of-bound intervals relative to the FASTA, disable FASTA covariates for that run:
 
 ```bash
-REFERENCE_FASTA="" BENCHMARK=hgsvc3 scripts/baselines/run_exomedepth.sh
+REFERENCE_FASTA="" BENCHMARK=$BENCHMARK scripts/baselines/run_exomedepth.sh
 ```
 
 ## CNVkit
@@ -117,22 +126,27 @@ REFERENCE_FASTA="" BENCHMARK=hgsvc3 scripts/baselines/run_exomedepth.sh
 Run native caller:
 
 ```bash
-BENCHMARK=chaisson PROCESSES=4 scripts/baselines/run_cnvkit.sh
+BENCHMARK=$BENCHMARK PROCESSES=4 scripts/baselines/run_cnvkit.sh
 ```
 
 Project calls to standard exon rows:
 
 ```bash
-BENCHMARK=chaisson TOOL=cnvkit   scripts/baselines/project_baseline_calls_to_standard.sh
+BENCHMARK=$BENCHMARK TOOL=cnvkit   scripts/baselines/project_baseline_calls_to_standard.sh
 ```
 
 Evaluate projected predictions:
 
 ```bash
-BENCHMARK=chaisson TOOL=cnvkit   scripts/baselines/evaluate_baseline_calls.sh
+BENCHMARK=$BENCHMARK TOOL=cnvkit   scripts/baselines/evaluate_baseline_calls.sh
 ```
 
-Repeat with `BENCHMARK=hgsvc3` for HGSVC3.
+For the other benchmark, set `BENCHMARK` and the two lists again (Inputs).
+
+## Rerun both benchmarks
+
+Block 9 of [reproduction_commands.md](reproduction_commands.md) fetches the Chaisson donors' alignments, then runs
+both callers, the projection and the scoring on both benchmarks in one loop.
 
 ## Generated Outputs
 
@@ -179,5 +193,5 @@ This keeps the comparison on the same exon coordinates and labels used by WPCP a
 
 ExomeDepth and CNVkit results are conventional-caller baselines under this projection workflow, not tuned
 caller performance. The wrappers report target-bound warnings (targets outside the reference FASTA) where
-possible. The submitted HGSVC3 baseline calls were made against GRCh37 targets; the revision reruns both
-callers on the GRCh38 BAMs and targets of the rebuilt benchmark.
+possible. Both callers run on the GRCh38 alignments and on ECOLE's GRCh38 target file, the same inputs from which the
+labels are built.

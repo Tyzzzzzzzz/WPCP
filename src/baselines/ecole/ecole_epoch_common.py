@@ -192,7 +192,7 @@ class EcoleFolderDataset(Dataset):
             exon = exon.reshape(1, PADDED_SIZE).astype(np.float32, copy=False)
         if not is_front_padded(exon):
             raise ValueError(
-                f"end-padded ECOLE training file (old layout); rebuild it with the fixed builder "
+                f"end-padded ECOLE training file; build ECOLE training folders with "
                 f"(scripts/preprocess/hgsvc3/stage4_split_preprocess_hgsvc3.py or "
                 f"scripts/preprocess/chaisson/preprocess_raw_data.py): {path}"
             )

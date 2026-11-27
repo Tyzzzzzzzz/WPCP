@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HGSVC3 stage 2 (GRCh38 rebuild): label exome targets with ECOLE's own convention.
+"""HGSVC3 stage 2 (GRCh38): label exome targets with ECOLE's own convention.
 
 This is a line-by-line port of ECOLE's ``scripts/finetune_preprocess_sample.py`` (commit 5cb8e35;
 a copy is kept at ``src/baselines/ecole/finetune_preprocess_sample.py``), the script ECOLE used to

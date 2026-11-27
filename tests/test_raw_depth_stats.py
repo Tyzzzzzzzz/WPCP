@@ -1,4 +1,4 @@
-"""A2: stats token from raw read depth; new postchunk cache layout (synthetic data only)."""
+"""Stats token from raw read depth; postchunk cache layout (synthetic data only)."""
 from __future__ import annotations
 
 import importlib.util
@@ -25,8 +25,8 @@ def wpcp():
     return {"features": features, "train": train, "predict": predict}
 
 
-def old_transform_exon(raw_rds_list, y_bins, chunk_size):
-    """The function as it was in train.py / predict.py / preprocess_raw_data_postchunk.py before A2."""
+def v1_0_transform_exon(raw_rds_list, y_bins, chunk_size):
+    """transform_exon of v1.0 (reference)."""
     if not isinstance(raw_rds_list, (list, np.ndarray)) or len(raw_rds_list) == 0:
         return None
 
@@ -49,7 +49,7 @@ def old_transform_exon(raw_rds_list, y_bins, chunk_size):
 
 
 # -----------------------------------------------------------------------------
-# 0-2: imports, transform_exon unchanged, raw stats
+# 0-2: imports, transform_exon equals v1.0, raw stats
 # -----------------------------------------------------------------------------
 def test_0_imports_without_local_attention_and_same_state_dict_keys(wpcp):
     assert importlib.util.find_spec("local_attention") is None, "this test needs an env without local-attention"
@@ -76,10 +76,10 @@ def test_1_transform_exon_bit_identical(wpcp):
     for signal in cases:
         for y_bins in (10, 20, 30, 64):
             for chunk in (1, 2, 3, 4, 5):
-                old = old_transform_exon(list(signal), y_bins, chunk)
+                ref = v1_0_transform_exon(list(signal), y_bins, chunk)
                 new = wpcp["features"].transform_exon(list(signal), y_bins, chunk)
-                assert len(old) == len(new)
-                assert np.array_equal(np.asarray(old, dtype=np.float64), np.asarray(new, dtype=np.float64))
+                assert len(ref) == len(new)
+                assert np.array_equal(np.asarray(ref, dtype=np.float64), np.asarray(new, dtype=np.float64))
     assert wpcp["features"].transform_exon([], 30, 3) is None
 
 
@@ -96,7 +96,7 @@ def test_2_raw_depth_stats_values(wpcp):
 
 
 # -----------------------------------------------------------------------------
-# 3-6: cache writer, dataset, train/test consistency, old layout
+# 3-6: cache writer, dataset, train/test consistency, layout without stats
 # -----------------------------------------------------------------------------
 def _raw_rows(sample: str, rng: np.random.Generator):
     rows = []
@@ -206,13 +206,13 @@ def test_5_train_test_consistency(cache, wpcp):
     assert n_checked == 12
 
 
-def test_6_old_layout_raises(cache, wpcp, tmp_path):
-    old_root = tmp_path / "old"
+def test_6_layout_without_stats_raises(cache, wpcp, tmp_path):
+    nostats_root = tmp_path / "nostats"
     for folder in ("nocall", "duplication", "deletion"):
-        (old_root / folder).mkdir(parents=True)
-    np.save(old_root / "deletion" / "S1_datapoint_0.npy", np.full((1, 1005), -1.0, dtype=np.float32))
-    ds = wpcp["train"].PostChunkCachedDataset(str(old_root), max_tokens=1000, include_extreme=True)
-    with pytest.raises(ValueError, match="Old postchunk cache without raw-depth stats"):
+        (nostats_root / folder).mkdir(parents=True)
+    np.save(nostats_root / "deletion" / "S1_datapoint_0.npy", np.full((1, 1005), -1.0, dtype=np.float32))
+    ds = wpcp["train"].PostChunkCachedDataset(str(nostats_root), max_tokens=1000, include_extreme=True)
+    with pytest.raises(ValueError, match="Postchunk cache without raw-depth stats"):
         ds[0]
 
 
@@ -246,3 +246,18 @@ def test_7_train_and_predict_smoke(cache, tmp_path):
     df = pd.read_csv(csvs[0])
     assert list(df.columns) == ["chr", "start", "end", "predicted_label", "semi_ground_truth_label"]
     assert len(df) == 6
+
+
+# -----------------------------------------------------------------------------
+# 8: one input path (postchunk) for training and prediction
+# -----------------------------------------------------------------------------
+@pytest.mark.parametrize("script,flag,value", [("train.py", "--input_format", "postchunk_cached"),
+                                               ("predict.py", "--preprocess_mode", "postchunk")])
+def test_8_single_input_path(script, flag, value):
+    res = subprocess.run([sys.executable, str(REPO_ROOT / "src" / "wpcp" / script), "--help"], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr[-2000:]
+    help_text = " ".join(res.stdout.split())
+    assert f"{flag} {{{value}}}" in help_text  # the only accepted value
+    assert "original_seq_len" not in help_text
+    res = subprocess.run([sys.executable, str(REPO_ROOT / "src" / "wpcp" / script), flag, "other"], capture_output=True, text=True)
+    assert res.returncode == 2 and "invalid choice" in res.stderr

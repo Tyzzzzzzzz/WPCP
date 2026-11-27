@@ -26,7 +26,7 @@ Accepted labels are:
 
 This layout is used for prediction and metric evaluation because it preserves sample identity and genomic coordinates.
 
-Both benchmarks (Chaisson, built by ECOLE, and the GRCh38 HGSVC3 rebuild) follow ECOLE's convention
+Both benchmarks (Chaisson, built by ECOLE, and HGSVC3, built on GRCh38 by the scripts of this repository) follow ECOLE's convention
 (see [benchmark_construction.md](benchmark_construction.md)):
 
 - `start`/`end` are the target coordinates trimmed to the first and last covered base;
@@ -61,8 +61,7 @@ with the functions in `src/wpcp/features.py`):
   computes the same four numbers from the raw test arrays.
 - **Metadata**: the last five values; `chr_int` uses 1–22, 23 = chrY, 24 = chrX.
 
-Caches written before this layout (width `max_tokens + 5`, no stats) are rejected with an error asking to
-rebuild them.
+A cache of another layout (width `max_tokens + 5`, without the stats token) is rejected with an error; rebuild it.
 
 Other settings use the same layout in folders named `postchunk_{chunk_size}x{y_bins}_{max_tokens}_rawstats`
 (`y_bins` may be `none`: continuous scaling) and, for ECOLE's input (raw per-position depth, at most 1000

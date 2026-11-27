@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Convert HGSVC3 multi-sample SV VCF into per-sample CNV interval CSVs.
+"""Convert HGSVC3 multi-sample SV VCF into per-sample CNV interval CSVs for a list of donors.
 
-Stage 1 intentionally stays at the VCF interval level. It does not create
-exon-level NO-CALL rows; that requires a later overlap against the WES target
-BED.
+Stage 1 stays at the VCF interval level: DEL end = POS + |SVLEN|; INS -> <DUP> with end = POS + 1;
+a donor carries a call if any allele is "1". It does not create exon-level NO-CALL rows; stage 2
+(stage2_label_targets_ecole.py) labels the exome targets.
+
+  python stage1_vcf_to_per_sample_cnv_csv.py --samples configs/hgsvc3_samples.txt
 """
 
 from __future__ import annotations
@@ -20,8 +22,7 @@ from pathlib import Path
 DEFAULT_DATA_ROOT = Path(os.environ.get("WPCP_DATA_ROOT", "data"))
 DEFAULT_HGSVC3_ROOT = Path(os.environ.get("WPCP_HGSVC3_ROOT", DEFAULT_DATA_ROOT / "reference" / "hgsvc3"))
 DEFAULT_VCF = DEFAULT_HGSVC3_ROOT / "variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz"
-DEFAULT_NPY_DIR = Path(os.environ.get("WPCP_WES_NPY_DIR", DEFAULT_DATA_ROOT / "paired_wes_wgs_rds" / "wes_phase3_1kg"))
-DEFAULT_OUT_DIR = DEFAULT_HGSVC3_ROOT / "per_sample_cnv_labels_phase3_1kg_npy"
+DEFAULT_OUT_DIR = DEFAULT_DATA_ROOT / "reference" / "hgsvc3" / "grch38" / "stage1_sample_cnv_csv"
 
 LABEL_MAP = {
     "DEL": "<DEL>",
@@ -76,12 +77,6 @@ def chrom_sort_key(chrom: str) -> tuple[int, str]:
     return (100, name)
 
 
-def collect_npy_samples(npy_dir: Path) -> set[str]:
-    if not npy_dir.is_dir():
-        raise FileNotFoundError(f"NPY directory not found: {npy_dir}")
-    return {path.stem for path in npy_dir.glob("*.npy") if path.is_file()}
-
-
 def read_sample_list(path: Path) -> list[str]:
     samples: list[str] = []
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -102,32 +97,23 @@ def read_vcf_header(vcf_path: Path) -> list[str]:
 
 def convert(args: argparse.Namespace) -> None:
     vcf_path = args.vcf
-    npy_dir = args.npy_dir
     out_dir = args.out_dir
 
     vcf_samples = read_vcf_header(vcf_path)
-    if args.samples is not None:
-        # --samples replaces the --npy_dir matching. Samples keep the VCF column order, so the
-        # outputs are identical to the --npy_dir path for the same samples.
-        listed = read_sample_list(args.samples)
-        not_in_vcf = [sample for sample in listed if sample not in set(vcf_samples)]
-        if not_in_vcf:
-            raise RuntimeError(f"Samples not in the VCF: {', '.join(not_in_vcf)}")
-        npy_samples = set(listed)
-        sample_source = f"samples={args.samples}"
-    else:
-        npy_samples = collect_npy_samples(npy_dir)
-        sample_source = f"npy_dir={npy_dir}"
-    matched_samples = [sample for sample in vcf_samples if sample in npy_samples]
+    listed = read_sample_list(args.samples)
+    not_in_vcf = [sample for sample in listed if sample not in set(vcf_samples)]
+    if not_in_vcf:
+        raise RuntimeError(f"Samples not in the VCF: {', '.join(not_in_vcf)}")
+    listed_samples = set(listed)
+    # samples keep the VCF column order
+    matched_samples = [sample for sample in vcf_samples if sample in listed_samples]
 
     if not matched_samples:
-        raise RuntimeError("No overlapping samples between VCF and NPY directory")
+        raise RuntimeError(f"No listed sample found in the VCF: {args.samples}")
 
-    expected = args.expected_matched
-    if expected is None:
-        # unchanged default (32) for the --npy_dir path; with --samples, the number of listed samples
-        expected = len(npy_samples) if args.samples is not None else 32
-    if expected is not None and len(matched_samples) != expected:
+    # default: the number of listed samples
+    expected = args.expected_matched if args.expected_matched is not None else len(listed_samples)
+    if len(matched_samples) != expected:
         raise RuntimeError(
             f"Expected {expected} matched samples, found {len(matched_samples)}"
         )
@@ -232,10 +218,10 @@ def convert(args: argparse.Namespace) -> None:
         "\n".join(
             [
                 f"vcf={vcf_path}",
-                sample_source,
+                f"samples={args.samples}",
                 f"out_dir={out_dir}",
                 f"vcf_samples={len(vcf_samples)}",
-                f"{'listed_samples' if args.samples is not None else 'npy_samples'}={len(npy_samples)}",
+                f"listed_samples={len(listed_samples)}",
                 f"matched_samples={len(matched_samples)}",
                 f"total_del_rows={global_counts['<DEL>']}",
                 f"total_dup_rows={global_counts['<DUP>']}",
@@ -257,21 +243,19 @@ def build_parser() -> argparse.ArgumentParser:
         description="Stage 1 HGSVC3 VCF to per-sample CNV interval CSV conversion"
     )
     parser.add_argument("--vcf", type=Path, default=DEFAULT_VCF)
-    parser.add_argument("--npy_dir", type=Path, default=DEFAULT_NPY_DIR)
     parser.add_argument(
         "--samples",
         type=Path,
-        default=None,
-        help="Sample list (one ID per line, '#' comments allowed). Replaces the --npy_dir matching; "
-        "every listed sample must be in the VCF.",
+        required=True,
+        help="Sample list (one ID per line, '#' comments allowed); every listed sample must be in the VCF.",
     )
-    parser.add_argument("--out_dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument("--out_dir", type=Path, default=DEFAULT_OUT_DIR,
+                        help="Output folder (default: $WPCP_DATA_ROOT/reference/hgsvc3/grch38/stage1_sample_cnv_csv).")
     parser.add_argument(
         "--expected_matched",
         type=int,
         default=None,
-        help="Fail if the VCF/NPY sample overlap does not match this count "
-        "(default: 32 with --npy_dir; the number of listed samples with --samples).",
+        help="Fail unless this many listed samples are found in the VCF (default: the number of listed samples).",
     )
     return parser
 

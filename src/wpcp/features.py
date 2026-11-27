@@ -3,7 +3,7 @@
 Only numpy is imported, so the preprocessing script runs without torch.
 
 - ``transform_exon``: per-target min-max quantisation to ``y_bins`` and averaging over ``chunk_size``
-  points (the tokens). Moved here unchanged from the three former copies; ``y_bins=None`` ("none") scales
+  points (the tokens). Used by the cache writer, training and prediction. ``y_bins=None`` ("none") scales
   continuously to [0, NONE_SCALE] instead of rounding to integer bins.
 - ``ecole_positions``: ECOLE's input representation (raw per-position depth, at most 1000 positions).
 - ``raw_depth_stats``: the distributional token ``[min, max, mean, var]`` of the raw read depth of a
@@ -13,8 +13,8 @@ Only numpy is imported, so the preprocessing script runs without torch.
 
       [ tokens padded with -1 to max_tokens | raw_min, raw_max, raw_mean, raw_var | 0, 0, end, start, chr_int ]
 
-  The metadata stays in the last 5 positions, so model code reading ``exon[:, 0, -1/-2/-3]`` is unchanged.
-  The old layout (width ``max_tokens + 5``, no stats) is rejected with a clear error.
+  The metadata stays in the last 5 positions, where the model reads it (``exon[:, 0, -1/-2/-3]``). A cache
+  of another layout (width ``max_tokens + 5``, without stats) is rejected with an error.
 """
 from __future__ import annotations
 
@@ -129,7 +129,7 @@ def unpack_cached_example(arr, max_tokens: int, source: str = "") -> Tuple[np.nd
     where = f": {source}" if source else ""
     if width == max_tokens + META_LEN:
         raise ValueError(
-            f"Old postchunk cache without raw-depth stats (width {width} = max_tokens + {META_LEN}){where}. "
+            f"Postchunk cache without raw-depth stats (width {width} = max_tokens + {META_LEN}){where}. "
             "Rebuild it with scripts/preprocess/postchunk/preprocess_raw_data_postchunk.py "
             f"(cache_format {CACHE_FORMAT}, width max_tokens + {STATS_LEN + META_LEN})."
         )

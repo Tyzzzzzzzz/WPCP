@@ -1,4 +1,4 @@
-"""A6: fixed 20/5 HGSVC3 validation split and the script that builds it."""
+"""Fixed 20/5 HGSVC3 validation split and the script that builds it."""
 from __future__ import annotations
 
 import hashlib

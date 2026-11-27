@@ -1,5 +1,5 @@
-# HGSVC3 build environment (`hgsvc3_build`): A1 stage 0 only
-# (download of the IGSR exome CRAMs, CRAM -> BAM, sambamba read depth).
+# Alignment environment (`hgsvc3_build`): download of the IGSR exome CRAMs, CRAM → BAM and sambamba read depth
+# (stage 0 of the HGSVC3 build; also the BAMs of the Chaisson baselines).
 # Linux only: sambamba 0.6.6 has no macOS build. The Python steps of the build run in `wpcp`.
 name: hgsvc3_build
 channels:

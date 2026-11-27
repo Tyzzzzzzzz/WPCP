@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# HGSVC3 GRCh38 build, stage 0c: per-base read depth on the exome targets with ECOLE's command.
+# Stage 0c (read depth): per-base read depth of the listed samples on the exome targets, with ECOLE's command.
+# Samples: `configs/hgsvc3_samples.txt` (the 32 HGSVC3 donors). The Chaisson baselines need BAMs only (stage 0b).
 # Environment: hgsvc3_build (sambamba 0.6.6). See docs/benchmark_construction.md.
 #
 #   SAMPLES    sample list (default configs/hgsvc3_samples.txt)
@@ -61,6 +62,7 @@ depth_sample() {  # sample
 }
 
 if [[ "${1:-}" == "__worker" ]]; then
+  [[ -n "${2:-}" ]] || exit 0   # GNU xargs runs the command once even when its input is empty
   depth_sample "$2"
   exit $?
 fi

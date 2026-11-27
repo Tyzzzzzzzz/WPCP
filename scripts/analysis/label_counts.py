@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Label counts per donor and per set (Table S1, HGSVC3 construction table, old vs new arrays).
+"""Label counts per donor and per set (Table S1, HGSVC3 construction table).
 
 Usage:
   python scripts/analysis/label_counts.py --set hgsvc3_test=$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy \
