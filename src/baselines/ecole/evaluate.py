@@ -52,7 +52,10 @@ def parse_args() -> argparse.Namespace:
             "prediction CSVs."
         )
     )
-    parser.add_argument("--outputs_root", required=True, help="Folder containing per-epoch prediction CSV folders.")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--outputs_root", help="Folder containing per-epoch prediction CSV folders (names ending in <N>ep).")
+    source.add_argument("--predictions_dir", help="Score this one folder of prediction CSVs (no epoch folder needed).")
+    parser.add_argument("--run_label", default="0", help="Value written to the ep column with --predictions_dir (default 0).")
     parser.add_argument("--raw_data_dir", required=True, help="Folder containing raw *_labeled_data.npy files.")
     parser.add_argument("--output_csv", required=True, help="Output plot-compatible metrics CSV.")
     parser.add_argument("--round", type=int, default=3, help="Decimal places for output metrics.")
@@ -245,7 +248,7 @@ def build_metric_row(epoch: int, y_true: np.ndarray, y_pred: np.ndarray) -> dict
     precision_del, recall_del, f1_del = compute_binary_metrics(y_true, y_pred, 2)
     precision_dup, recall_dup, f1_dup = compute_binary_metrics(y_true, y_pred, 1)
     return {
-        "ep": int(epoch),
+        "ep": int(epoch) if isinstance(epoch, (int, np.integer)) else epoch,
         "precision_del": precision_del,
         "precision_dup": precision_dup,
         "precision_overall": (precision_del + precision_dup) / 2.0,
@@ -321,20 +324,31 @@ def compute_epoch_metrics(epoch: int, epoch_dir: Path, raw_data_dir: Path) -> tu
     return build_metric_row(epoch, y_true, y_pred), summary
 
 
+def run_label_value(label: str):
+    """--run_label as written to the ep column: an integer when it is one (so 0 stays 0), else the text."""
+    text = str(label).strip()
+    return int(text) if text.lstrip("-").isdigit() else text
+
+
 def main() -> None:
     args = parse_args()
-    outputs_root = Path(args.outputs_root).resolve()
     raw_data_dir = Path(args.raw_data_dir).resolve()
     output_csv = Path(args.output_csv).resolve()
-
-    if not outputs_root.is_dir():
-        raise FileNotFoundError(f"Outputs root does not exist: {outputs_root}")
     if not raw_data_dir.is_dir():
         raise FileNotFoundError(f"Raw data directory does not exist: {raw_data_dir}")
 
-    epoch_dirs = discover_epoch_dirs(outputs_root)
-    if not epoch_dirs:
-        raise FileNotFoundError(f"No epoch prediction folders found under {outputs_root}")
+    if args.predictions_dir is not None:
+        predictions_dir = Path(args.predictions_dir).resolve()
+        if not predictions_dir.is_dir():
+            raise FileNotFoundError(f"Predictions folder does not exist: {predictions_dir}")
+        epoch_dirs = [(run_label_value(args.run_label), predictions_dir)]
+    else:
+        outputs_root = Path(args.outputs_root).resolve()
+        if not outputs_root.is_dir():
+            raise FileNotFoundError(f"Outputs root does not exist: {outputs_root}")
+        epoch_dirs = discover_epoch_dirs(outputs_root)
+        if not epoch_dirs:
+            raise FileNotFoundError(f"No epoch prediction folders found under {outputs_root}")
 
     rows = []
     for epoch, epoch_dir in epoch_dirs:

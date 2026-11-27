@@ -1,48 +1,69 @@
 # Reproduction Workflow
 
-This file gives command-level instructions for reproducing the WPCP workflow from a Git checkout plus the external data folder.
+Command-level instructions for reproducing the WPCP workflow from a Git checkout plus the external data
+folder. The exact command lines of every revision experiment, in order, are in
+[reproduction_commands.md](reproduction_commands.md).
 
-## 1. Start From Two Roots
+## 1. Environments and roots
+
+Four pinned conda environments are used (details, GPU-driver note and lock files:
+[environments.md](environments.md)):
+
+| Environment | Used for |
+|---|---|
+| `wpcp` | all Python work: preprocessing, WPCP and ECOLE training/prediction, evaluation, analysis, plots, tests |
+| `hgsvc3_build` | HGSVC3 build stage 0: download, CRAM → BAM, sambamba depth (Linux) |
+| `cnvkit`, `exomedepth` | the two conventional baseline callers |
 
 ```bash
 cd /path/to/WPCP
-conda env create -f environment.yml
+conda env create -f environment.yml && conda run -n wpcp pip check
 conda activate wpcp
+python scripts/env/check_env.py --env wpcp          # add --require_gpu on the GPU server
 
 export WPCP_REPO=/path/to/WPCP
 export WPCP_DATA_ROOT=/path/to/wpcp_data
 export WPCP_OUTPUT_ROOT=/path/to/wpcp_outputs
 export WPCP_MODEL_ROOT=$WPCP_OUTPUT_ROOT/checkpoints
 export WPCP_CHECKPOINT_ROOT=$WPCP_REPO/checkpoints
+export WPCP_ALIGN_ROOT=/path/to/alignments        # HGSVC3 build only: CRAMs, BAMs, reference (not released)
 mkdir -p "$WPCP_OUTPUT_ROOT" "$WPCP_MODEL_ROOT"
 cd "$WPCP_REPO"
 ```
 
-Use `$WPCP_DATA_ROOT` for downloaded data and `$WPCP_OUTPUT_ROOT` for generated checkpoints, predictions, metrics, and figures.
+Use `$WPCP_DATA_ROOT` for downloaded data and `$WPCP_OUTPUT_ROOT` for generated checkpoints, predictions,
+metrics and figures.
 
-## 2. Check Data Layout
+## 2. Data layout
 
-The finetune/test data should contain raw labeled arrays:
-
-```text
-$WPCP_DATA_ROOT/finetune/chaisson/raw_labeled_npy/*_labeled_data.npy
-$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy/*_labeled_data.npy
-$WPCP_DATA_ROOT/finetune/hgsvc3/raw_labeled_npy/*_labeled_data.npy
-$WPCP_DATA_ROOT/test/hgsvc3/raw_labeled_npy/*_labeled_data.npy
-```
-
-Training uses postchunk class folders generated from the finetune raw arrays:
+Raw labeled arrays (`[sample, chr, start, end, read_depth, label]`, see [data_format.md](data_format.md)):
 
 ```text
-$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000_rawstats/{nocall,duplication,deletion}/
-$WPCP_DATA_ROOT/finetune/hgsvc3/postchunk_3x30_1000_rawstats/{nocall,duplication,deletion}/
+$WPCP_DATA_ROOT/finetune/chaisson/raw_labeled_npy/*_labeled_data.npy        # 4 donors
+$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy/*_labeled_data.npy            # 4 donors
+$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/raw_labeled_npy/*_labeled_data.npy   # 25 donors (GRCh38 rebuild)
+$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy/*_labeled_data.npy       # 7 donors
+$WPCP_DATA_ROOT/finetune/hgsvc3_grch38_train20/raw_labeled_npy/             # validation split: 20 donors
+$WPCP_DATA_ROOT/val/hgsvc3_grch38_val5/raw_labeled_npy/                     # validation split: 5 donors
 ```
 
-Prediction uses the test raw arrays directly. This difference matters because training needs class-balanced example folders, while testing and metric computation need chromosome/start/end coordinates.
+The arrays of the submitted HGSVC3 version (`finetune/hgsvc3/`, `test/hgsvc3/`) are kept unchanged for
+the record; they mixed GRCh37 targets and depth with GRCh38 calls and are not used by the revision.
 
-## 3. Prepare Chaisson Expert Data
+Training reads cached class folders built from the finetune arrays (`cache_format = postchunk_rawstats_v2`:
+tokens, raw-depth stats token, metadata):
 
-If `postchunk_3x30_1000_rawstats/` is already present in the data archive, this step can be skipped.
+```text
+$WPCP_DATA_ROOT/finetune/<benchmark>/postchunk_{x}x{y}_1000_rawstats/{nocall,duplication,deletion}/
+$WPCP_DATA_ROOT/finetune/<benchmark>/ecolepos_1000_rawstats/{nocall,duplication,deletion}/   # ECOLE input (ablation)
+```
+
+Caches written before the raw-stats fix (`postchunk_3x30_1000`, width `max_tokens + 5`) are rejected and must
+be rebuilt. Prediction reads the test raw arrays directly, so every output row keeps its coordinates.
+
+## 3. Training caches
+
+Chaisson (default WPCP setting, chunk 3, 30 bins, 1000 tokens):
 
 ```bash
 INPUT_DIR=$WPCP_DATA_ROOT/finetune/chaisson/raw_labeled_npy \
@@ -50,110 +71,33 @@ OUTPUT_DIR=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000_rawstats \
 scripts/preprocess/postchunk/preprocess_raw_data_postchunk_3x30_1000.sh
 ```
 
-The output folders should be:
-
-```text
-nocall/
-duplication/
-deletion/
-```
-
-Keep `$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy/` unchanged for prediction.
-
-## 4. Prepare HGSVC3 Data
-
-If the data archive already provides split HGSVC3 raw arrays, build only the finetune postchunk dataset:
+HGSVC3 (after the GRCh38 build, section 4):
 
 ```bash
-INPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3/raw_labeled_npy \
-OUTPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3/postchunk_3x30_1000_rawstats \
+INPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/raw_labeled_npy \
+OUTPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/postchunk_3x30_1000_rawstats \
 scripts/preprocess/postchunk/preprocess_raw_data_postchunk_3x30_1000.sh
 ```
 
-If rebuilding from the HGSVC3 VCF and WES read-depth arrays, run:
-
-```text
-$WPCP_DATA_ROOT/reference/hgsvc3/
-  variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz
-  20130108.exome.targets.1kg.bed
-  wes_npy/
-  split_finetune_samples.txt
-  split_test_samples.txt
-```
+Other settings use the generic wrapper; without `OUTPUT_DIR` the folder is created next to `INPUT_DIR` with
+the standard name (`postchunk_{x}x{y}_1000_rawstats`, or `ecolepos_1000_rawstats` with `INPUT_REPR=ecole`):
 
 ```bash
-python scripts/preprocess/hgsvc3/stage1_vcf_to_per_sample_cnv_csv.py \
-  --vcf $WPCP_DATA_ROOT/reference/hgsvc3/variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz \
-  --npy_dir $WPCP_DATA_ROOT/reference/hgsvc3/wes_npy \
-  --out_dir $WPCP_DATA_ROOT/reference/hgsvc3/stage1_sample_cnv_csv
-
-python scripts/preprocess/hgsvc3/stage2_project_to_exome_targets.py \
-  --bed $WPCP_DATA_ROOT/reference/hgsvc3/20130108.exome.targets.1kg.bed \
-  --stage1_dir $WPCP_DATA_ROOT/reference/hgsvc3/stage1_sample_cnv_csv \
-  --out_dir $WPCP_DATA_ROOT/reference/hgsvc3/stage2_target_labels
-
-python scripts/preprocess/hgsvc3/stage3_make_raw_labeled_npy.py \
-  --wes_npy_dir $WPCP_DATA_ROOT/reference/hgsvc3/wes_npy \
-  --stage2_dir $WPCP_DATA_ROOT/reference/hgsvc3/stage2_target_labels \
-  --out_dir $WPCP_DATA_ROOT/reference/hgsvc3/Raw_Data
+INPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38_train20/raw_labeled_npy CHUNK_SIZE=1 Y_BINS=30 \
+scripts/preprocess/postchunk/preprocess_raw_data_postchunk.sh
+INPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/raw_labeled_npy INPUT_REPR=ecole \
+scripts/preprocess/postchunk/preprocess_raw_data_postchunk.sh
 ```
 
-Then split `Raw_Data/` into finetune and test raw folders using the sample lists:
+`Y_BINS=none` gives continuous scaling (no rounding to bins).
 
-```bash
-mkdir -p \
-  $WPCP_DATA_ROOT/finetune/hgsvc3/raw_labeled_npy \
-  $WPCP_DATA_ROOT/test/hgsvc3/raw_labeled_npy
+## 4. HGSVC3 benchmark (GRCh38 rebuild)
 
-while read sample; do
-  cp "$WPCP_DATA_ROOT/reference/hgsvc3/Raw_Data/${sample}_labeled_data.npy" \
-     "$WPCP_DATA_ROOT/finetune/hgsvc3/raw_labeled_npy/"
-done < "$WPCP_DATA_ROOT/reference/hgsvc3/split_finetune_samples.txt"
-
-while read sample; do
-  cp "$WPCP_DATA_ROOT/reference/hgsvc3/Raw_Data/${sample}_labeled_data.npy" \
-     "$WPCP_DATA_ROOT/test/hgsvc3/raw_labeled_npy/"
-done < "$WPCP_DATA_ROOT/reference/hgsvc3/split_test_samples.txt"
-```
-
-Finally build the HGSVC3 postchunk finetune dataset with the command at the start of this section.
-
-## 5. Finetune WPCP
-
-Random-initialized Chaisson run:
-
-```bash
-TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000_rawstats \
-OUTPUT_DIR=$WPCP_MODEL_ROOT/wpcp \
-RUN_TAG=wpcp-chaisson \
-scripts/train/train_wpcp.sh
-```
-
-CLIP-initialized Chaisson run:
-
-```bash
-TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000_rawstats \
-OUTPUT_DIR=$WPCP_MODEL_ROOT/wpcp_clip_init \
-RUN_TAG=wpcp-clip-chaisson \
-INIT_FROM=$WPCP_CHECKPOINT_ROOT/clip_pretrain/epoch3.pt \
-scripts/train/train_wpcp_clip_init.sh
-```
-
-CLIP-initialized HGSVC3 run:
-
-```bash
-TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/hgsvc3/postchunk_3x30_1000_rawstats \
-OUTPUT_DIR=$WPCP_MODEL_ROOT/wpcp_clip_init \
-RUN_TAG=wpcp-clip-hgsvc3 \
-INIT_FROM=$WPCP_CHECKPOINT_ROOT/clip_pretrain/epoch3.pt \
-scripts/train/train_wpcp_clip_init.sh
-```
-
-Each run saves checkpoints per epoch under:
-
-```text
-$WPCP_MODEL_ROOT/<model_group>/<run_tag>/postchunk1000_3x30y/
-```
+HGSVC3 is rebuilt from the IGSR GRCh38 exome alignments with ECOLE's Chaisson convention (download → BAM →
+sambamba depth → stage 1 → stage 2 → Chaisson comparison → split). The procedure, the convention and the
+inputs are described in [benchmark_construction.md](benchmark_construction.md); the commands are block 2 of
+[reproduction_commands.md](reproduction_commands.md). The resulting split folders are
+`finetune/hgsvc3_grch38/raw_labeled_npy` (25 donors) and `test/hgsvc3_grch38/raw_labeled_npy` (7 donors).
 
 ### ECOLE-FT-HGSVC3 training data
 
@@ -169,7 +113,7 @@ FINETUNE_OUTPUT=$G/Finetune_ecole_frontpad TEST_OUTPUT=$G/Test_ecole_frontpad \
 SUMMARY=$G/split_preprocess_summary.csv \
 scripts/preprocess/hgsvc3/stage4_split_preprocess_hgsvc3.sh
 
-ECOLE_BASE_MODEL=$WPCP_CHECKPOINT_ROOT/ecole/ecole_base/ecole_model.pt \
+SEED=1 ECOLE_BASE_MODEL=$WPCP_CHECKPOINT_ROOT/ecole/ecole_base/ecole_model.pt \
 TRAIN_DATASET=$G/Finetune_ecole_frontpad \
 OUTPUT_DIR=$WPCP_MODEL_ROOT/revision RUN_TAG=ecoleft-hgsvc3-s1 \
 scripts/train/train_ecole_ft.sh
@@ -178,34 +122,7 @@ scripts/train/train_ecole_ft.sh
 The Chaisson ECOLE folders are built the same way by `scripts/preprocess/chaisson/preprocess_raw_data.sh`
 (default output `finetune/chaisson/class_dataset_frontpad`).
 
-## Seeds and timing
-
-Every training and prediction script (WPCP and ECOLE) takes `--seed` (wrappers: `SEED=...`).
-
-- **Training** (`src/wpcp/train.py`, `src/baselines/ecole/train_ecole_ft.py`): `--seed` seeds Python,
-  numpy, torch and CUDA, enables deterministic algorithms, and seeds the DataLoader shuffle and its
-  workers (ECOLE's training noise). Without `--seed`, a seed is drawn, printed in the first log lines and
-  saved, so any run can be repeated. The output folder gets:
-  - `run_config.json`: all arguments, the seed, the config tag and class weights, and `run_info`
-    (git commit, host, conda env, Python/torch/numpy/pandas, CUDA/cuDNN, GPU, driver, CPU);
-  - `timing_train.json`: `epoch_seconds`, `total_seconds`, `samples_per_epoch`, `gpu`.
-- **Prediction** (`src/wpcp/predict.py`, `src/baselines/ecole/predict.py`, default `--seed 0`): after the
-  checkpoint is loaded, the Performer's random-feature redraw is switched off
-  (`feature_redraw_interval = None` on every `FastAttention` module), so inference uses the projection
-  matrix saved with the trained model and gives identical predictions on every run. (The Performer
-  otherwise draws a new matrix every 1000 forward calls, also in eval mode.) The prediction folder gets
-  `run_config.json` and `timing_predict.json` (`per_sample` seconds per exome from loading the array to
-  writing its CSV, `total_seconds`, `batch_size`, `num_workers`, `gpu`, model path).
-
-Example:
-
-```bash
-SEED=1 TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/postchunk_3x30_1000_rawstats \
-OUTPUT_DIR=$WPCP_MODEL_ROOT/revision RUN_TAG=wpcp-hgsvc3-s1 scripts/train/train_wpcp.sh
-SEED=0 MODEL_PATH=... TEST_DATASET=... PREDICTION_DIR=... scripts/test/predict_wpcp.sh
-```
-
-## Stability experiment (validation split)
+### Stability experiment (validation split)
 
 The x_chunk / y_bins stability experiment is scored on a fixed validation split of the 25 HGSVC3 training
 donors, never on the test donors.
@@ -225,121 +142,154 @@ Build the two folders from the GRCh38 training arrays (checks the lists, symlink
 scripts/preprocess/hgsvc3/make_validation_split.sh
 ```
 
-Outputs: `$WPCP_DATA_ROOT/finetune/hgsvc3_grch38_train20/raw_labeled_npy` and
-`$WPCP_DATA_ROOT/val/hgsvc3_grch38_val5/raw_labeled_npy`.
+## 5. Finetune WPCP
+
+Defaults: chunk 3, 30 bins, 1000 tokens, stats token on, 20 epochs, batch 32, lr 5e-5.
+
+```bash
+SEED=1 TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000_rawstats \
+OUTPUT_DIR=$WPCP_MODEL_ROOT/revision RUN_TAG=wpcp-expert-s1 \
+scripts/train/train_wpcp.sh
+
+SEED=1 TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/postchunk_3x30_1000_rawstats \
+OUTPUT_DIR=$WPCP_MODEL_ROOT/revision RUN_TAG=wpcp-hgsvc3-s1 \
+scripts/train/train_wpcp.sh
+```
+
+CLIP-initialized runs (the pretrained checkpoint defaults to `checkpoints/clip_pretrain/epoch${CLIP_EPOCH}.pt`):
+
+```bash
+SEED=1 CLIP_EPOCH=3 TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/postchunk_3x30_1000_rawstats \
+OUTPUT_DIR=$WPCP_MODEL_ROOT/revision RUN_TAG=clip-wpcp-hgsvc3-s1 \
+scripts/train/train_wpcp_clip_init.sh
+```
+
+Checkpoints are saved per epoch under `$OUTPUT_DIR/<run_tag>/<config_tag>/`, e.g.
+`$WPCP_MODEL_ROOT/revision/wpcp-hgsvc3-s1/postchunk1000_3x30y/no-pretrain_postchunk1000_3x30y20ep.pt`.
+
+### Model switches (ablation and grid)
+
+`train_wpcp.sh` and `predict_wpcp.sh` take the same variables (direct flags in brackets):
+
+| Variable | Values | Effect |
+|---|---|---|
+| `CS`, `YB` (`-cs`, `-yb`) | integers; `YB=none` | window size and number of bins (`none`: continuous scaling) |
+| `TOKENIZER` (`--tokenizer`) | `cnn` (default), `linear` | CNN tokenizer or one linear layer per token |
+| `INPUT_REPR` (`--input_repr`) | `window` (default), `ecole` | binned tokens, or ECOLE's input (raw per-position depth, z-scored in the model with ECOLE's global statistics; use an `ecolepos_1000_rawstats` cache) |
+| `INCLUDE_EXTREME` (`--include_extreme`) | `1` (default), `0` | stats token on/off |
+
+The config tag gets `_lin`, `_ecoleinput`, `_nostats` (and `3xnoney` for `YB=none`). `predict.py` compares
+these settings with the `run_config.json` next to the checkpoint and stops on a mismatch.
+
+### Seeds and timing
+
+Every training and prediction script (WPCP and ECOLE) takes `--seed` (wrappers: `SEED=...`).
+
+- **Training** (`src/wpcp/train.py`, `src/baselines/ecole/train_ecole_ft.py`): `--seed` seeds Python,
+  numpy, torch and CUDA, enables deterministic algorithms, and seeds the DataLoader shuffle and its
+  workers (ECOLE's training noise). Without `--seed`, a seed is drawn, printed in the first log lines and
+  saved, so any run can be repeated. The output folder gets:
+  - `run_config.json`: all arguments, the seed, the model settings, the config tag and class weights, and
+    `run_info` (git commit, host, conda env, Python/torch/numpy/pandas, CUDA/cuDNN, GPU, driver, CPU);
+  - `timing_train.json`: `epoch_seconds`, `total_seconds`, `samples_per_epoch`, `gpu`.
+- **Prediction** (`src/wpcp/predict.py`, `src/baselines/ecole/predict.py`, default `--seed 0`): after the
+  checkpoint is loaded, the Performer's random-feature redraw is switched off
+  (`feature_redraw_interval = None` on every `FastAttention` module), so inference uses the projection
+  matrix saved with the trained model and gives identical predictions on every run. (The Performer
+  otherwise draws a new matrix every 1000 forward calls, also in eval mode.) The prediction folder gets
+  `run_config.json` and `timing_predict.json` (`per_sample` seconds per exome from loading the array to
+  writing its CSV, `total_seconds`, `batch_size`, `num_workers`, `gpu`, model path).
 
 ## 6. Predict
 
-Use a newly finetuned checkpoint or one of the included checkpoints.
-
-Chaisson example:
-
 ```bash
-MODEL_PATH=$WPCP_CHECKPOINT_ROOT/wpcp/clip_pretrained/chaisson/clipped_postchunk1000_3x30y20ep.pt \
-TEST_DATASET=$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy \
-PREDICTION_DIR=$WPCP_OUTPUT_ROOT/predictions/wpcp-clip-chaisson \
+SEED=0 MODEL_PATH=$(ls $WPCP_MODEL_ROOT/revision/wpcp-hgsvc3-s1/*/*20ep.pt) \
+TEST_DATASET=$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy \
+PREDICTION_DIR=$WPCP_OUTPUT_ROOT/revision/predictions/hgsvc3/wpcp-hgsvc3-s1 \
 scripts/test/predict_wpcp.sh
+
+SEED=0 MODEL_PATH=$WPCP_MODEL_ROOT/revision/ecoleft-hgsvc3-s1/ecole_finetuned_20ep.pt \
+TEST_DATASET=$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy \
+PREDICTION_DIR=$WPCP_OUTPUT_ROOT/revision/predictions/hgsvc3/ecoleft-hgsvc3-s1 \
+scripts/test/predict_ecole.sh
 ```
 
-HGSVC3 example:
+CLIP-initialized checkpoints are ordinary `CNVcaller` models after fine-tuning; the wrapper uses
+`MODEL_VARIANT=cnvcaller` for them (override with `MODEL_VARIANT=...`).
 
-```bash
-MODEL_PATH=$WPCP_CHECKPOINT_ROOT/wpcp/clip_pretrained/hgsvc3/clipped_postchunk1000_3x30y20ep.pt \
-TEST_DATASET=$WPCP_DATA_ROOT/test/hgsvc3/raw_labeled_npy \
-PREDICTION_DIR=$WPCP_OUTPUT_ROOT/predictions/wpcp-clip-hgsvc3 \
-scripts/test/predict_wpcp.sh
-```
+Prediction output: one `SAMPLE_labeled_data.csv` per donor (`chr,start,end,predicted_label,semi_ground_truth_label`)
+plus `run_config.json` and `timing_predict.json`.
 
-Prediction output layout:
-
-```text
-$WPCP_OUTPUT_ROOT/predictions/<run_name>/
-  SAMPLE_labeled_data.csv
-```
-
-If the prediction folder contains epoch subfolders, the evaluator will discover them and write one metric row per epoch.
+**Included WPCP checkpoints.** The four WPCP checkpoints under `checkpoints/wpcp/` are those of the submitted
+version: they were trained with the stats token computed from the binned tokens (before the raw-depth fix),
+and the HGSVC3 ones on the submitted HGSVC3 arrays. The current code feeds the stats token from the raw read
+depth, so these checkpoints still load but are not matched to the current inputs; use the checkpoints
+retrained in the revision for predictions and metrics.
 
 ## 7. Evaluate
 
-Chaisson example:
+Score one prediction folder (`RUN_LABEL` is written to the `ep` column, default `0`):
 
 ```bash
-RAW_DATA_DIR=$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy \
-OUTPUTS_ROOT=$WPCP_OUTPUT_ROOT/predictions/wpcp-clip-chaisson \
-OUTPUT_CSV=$WPCP_OUTPUT_ROOT/metrics/wpcp-clip-chaisson.csv \
+RAW_DATA_DIR=$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy \
+PREDICTIONS_DIR=$WPCP_OUTPUT_ROOT/revision/predictions/hgsvc3/wpcp-hgsvc3-s1 RUN_LABEL=20 \
+OUTPUT_CSV=$WPCP_OUTPUT_ROOT/revision/metrics/hgsvc3/wpcp-hgsvc3-s1.csv \
 scripts/evaluate/evaluate_wpcp.sh
 ```
 
-HGSVC3 example:
+`scripts/evaluate/evaluate_ecole.sh` (ECOLE models, ECOLE's own fill rule) and
+`scripts/baselines/evaluate_baseline_calls.sh` take the same variables. Without `PREDICTIONS_DIR`, the
+evaluators score every `<N>ep` folder under `OUTPUTS_ROOT` (one metric row per epoch), as before.
 
-```bash
-RAW_DATA_DIR=$WPCP_DATA_ROOT/test/hgsvc3/raw_labeled_npy \
-OUTPUTS_ROOT=$WPCP_OUTPUT_ROOT/predictions/wpcp-clip-hgsvc3 \
-OUTPUT_CSV=$WPCP_OUTPUT_ROOT/metrics/wpcp-clip-hgsvc3.csv \
-scripts/evaluate/evaluate_wpcp.sh
-```
-
-The output CSV contains:
+The metric CSV contains:
 
 ```text
 ep,precision_del,precision_dup,precision_overall,recall_del,recall_dup,recall_overall,f1_del,f1_dup,f1_overall
 ```
 
+Metrics: exact (chr, start, end) matching, pooled over all targets of all donors; "overall" is the mean of
+DEL and DUP. Targets a model does not predict (empty, or too long) are filled: WPCP and the baselines with the
+symmetric neighbour rule, ECOLE models with ECOLE's rule (1 left + 2 right neighbours, weights 1/rank²).
+
 ## 8. Plot
 
-Single-model bar plot:
-
 ```bash
-INPUTS=$WPCP_OUTPUT_ROOT/metrics/wpcp-clip-chaisson.csv \
-LABELS=wpcp-clip-chaisson \
+INPUTS=$WPCP_OUTPUT_ROOT/revision/metrics/hgsvc3/wpcp-hgsvc3-s1.csv \
+LABELS=wpcp-hgsvc3-s1 \
 EPOCH=20 \
-OUTPUT=$WPCP_OUTPUT_ROOT/figures/wpcp-clip-chaisson_metric_bars.png \
+OUTPUT=$WPCP_OUTPUT_ROOT/figures/wpcp-hgsvc3-s1_metric_bars.png \
 scripts/figures/plot_metric_bars.sh
 ```
 
-Multi-model bar plot:
-
-```bash
-INPUTS=$WPCP_OUTPUT_ROOT/metrics/model_a.csv,$WPCP_OUTPUT_ROOT/metrics/model_b.csv \
-LABELS=model-a,model-b \
-EPOCH=20 \
-OUTPUT=$WPCP_OUTPUT_ROOT/figures/comparison_metric_bars.png \
-scripts/figures/plot_metric_bars.sh
-```
+The revision tables and figures are made by the analysis scripts (see reproduction_commands.md).
 
 ## 9. Conventional Baseline Callers
 
-ExomeDepth and CNVkit are optional conventional WES CNV baselines. Precomputed conventional-caller outputs are distributed under `$WPCP_DATA_ROOT/baselines/`. Rerunning the native callers from scratch requires external indexed BAMs and a GRCh38 reference FASTA that are not distributed in this Git repository.
-
-To inspect the precomputed outputs, use:
-
-```text
-$WPCP_DATA_ROOT/baselines/{benchmark}/{tool}/metrics_standard.csv
-$WPCP_DATA_ROOT/baselines/{benchmark}/{tool}/standard_predictions/baseline_1ep/
-$WPCP_DATA_ROOT/baselines/{benchmark}/{tool}/calls/
-```
-
-To rerun the callers from BAMs, the command pattern is the same for both benchmarks and both tools:
+ExomeDepth and CNVkit are conventional WES CNV baselines, run in their own environments (`cnvkit`,
+`exomedepth`). Precomputed outputs are distributed under `$WPCP_DATA_ROOT/baselines/`. Rerunning them needs
+the BAMs and reference made by the HGSVC3 build (`$WPCP_ALIGN_ROOT/bam`, `$WPCP_ALIGN_ROOT/reference`):
 
 ```bash
-export BASELINE_BAM_DIR=/path/to/1000g_grch38_exome/bam
-export REFERENCE_FASTA=/path/to/GRCh38_full_analysis_set_plus_decoy_hla.fa
-export BASELINE_REFERENCE_SAMPLES=/path/to/reference_samples.txt
+export BASELINE_BAM_DIR=$WPCP_ALIGN_ROOT/bam
+export REFERENCE_FASTA=$WPCP_ALIGN_ROOT/reference/GRCh38_full_analysis_set_plus_decoy_hla.fa
+export BASELINE_REFERENCE_SAMPLES=$WPCP_DATA_ROOT/baselines/metadata/hgsvc3/reference_samples.txt
 
-BENCHMARK=chaisson scripts/baselines/run_exomedepth.sh
-BENCHMARK=chaisson TOOL=exomedepth scripts/baselines/project_baseline_calls_to_standard.sh
-BENCHMARK=chaisson TOOL=exomedepth scripts/baselines/evaluate_baseline_calls.sh
-
-BENCHMARK=chaisson PROCESSES=4 scripts/baselines/run_cnvkit.sh
-BENCHMARK=chaisson TOOL=cnvkit scripts/baselines/project_baseline_calls_to_standard.sh
-BENCHMARK=chaisson TOOL=cnvkit scripts/baselines/evaluate_baseline_calls.sh
+conda activate exomedepth
+BENCHMARK=hgsvc3 scripts/baselines/run_exomedepth.sh
+conda activate cnvkit
+BENCHMARK=hgsvc3 PROCESSES=4 scripts/baselines/run_cnvkit.sh
+conda activate wpcp
+BENCHMARK=hgsvc3 TOOL=exomedepth scripts/baselines/project_baseline_calls_to_standard.sh
+BENCHMARK=hgsvc3 TOOL=exomedepth scripts/baselines/evaluate_baseline_calls.sh
 ```
 
-Use `BENCHMARK=hgsvc3` for HGSVC3. Full details, environment files, and output paths are documented in `docs/baseline_callers.md`.
+Use `BENCHMARK=chaisson` (and the Chaisson reference panel) for Chaisson. Details are in
+[baseline_callers.md](baseline_callers.md).
 
 ## 10. Supplementary Pretraining
 
-The main workflow starts from included CLIP checkpoints. To rerun pretraining, prepare paired 1000 Genomes WES/WGS read-depth data:
+The main workflow starts from the included CLIP checkpoints. To rerun pretraining, prepare paired 1000
+Genomes WES/WGS read-depth data:
 
 ```text
 $WPCP_DATA_ROOT/paired_wes_wgs_rds/
@@ -348,12 +298,11 @@ $WPCP_DATA_ROOT/paired_wes_wgs_rds/
   wgs_on_exome_targets/
 ```
 
-Run:
-
 ```bash
 EXP_NAME=paired_omics_clip \
 EPOCHS=3 \
 scripts/train/train_clip_pretrain.sh
 ```
 
-The wrapper uses paired WES/WGS read-depth arrays, `y_bins=64`, no x-axis chunking, and writes results under `$WPCP_OUTPUT_ROOT/clip_pretrain/`.
+The wrapper uses paired WES/WGS read-depth arrays, `y_bins=64`, no x-axis chunking, learning rate 5e-5
+(the reported run), and writes results under `$WPCP_OUTPUT_ROOT/clip_pretrain/`.

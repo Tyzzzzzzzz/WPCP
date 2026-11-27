@@ -11,9 +11,17 @@ PYTHON="${PYTHON:-python}"
 OUTPUTS_ROOT="${OUTPUTS_ROOT:-$WPCP_OUTPUT_ROOT/predictions/ecole}"
 OUTPUT_CSV="${OUTPUT_CSV:-$WPCP_OUTPUT_ROOT/metrics/ecole.csv}"
 
+PREDICTIONS_DIR="${PREDICTIONS_DIR:-}"  # set to score one prediction folder (no <N>ep folder needed)
+RUN_LABEL="${RUN_LABEL:-0}"           # written to the ep column with PREDICTIONS_DIR
+if [[ -n "$PREDICTIONS_DIR" ]]; then
+  SOURCE_ARGS=(--predictions_dir "$PREDICTIONS_DIR" --run_label "$RUN_LABEL")
+else
+  SOURCE_ARGS=(--outputs_root "$OUTPUTS_ROOT")
+fi
+
 mkdir -p "$(dirname "$OUTPUT_CSV")"
 
 exec "$PYTHON" -u "$REPO_ROOT/src/baselines/ecole/evaluate.py" \
-  --outputs_root "$OUTPUTS_ROOT" \
+  "${SOURCE_ARGS[@]}" \
   --raw_data_dir "$RAW_DATA_DIR" \
   --output_csv "$OUTPUT_CSV"

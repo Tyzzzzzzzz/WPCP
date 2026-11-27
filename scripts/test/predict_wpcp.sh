@@ -18,7 +18,8 @@ BATCH_SIZE="${BATCH_SIZE:-64}"
 NUM_WORKERS="${NUM_WORKERS:-4}"
 if [ -z "${MODEL_VARIANT:-}" ]; then
   case "$MODEL_PATH" in
-    *clipped*|*clip_pretrained*) MODEL_VARIANT="clip" ;;
+    # CLIP-initialised checkpoints are ordinary CNVcaller models after fine-tuning
+    *clipped*|*clip_pretrained*) MODEL_VARIANT="cnvcaller" ;;
     *) MODEL_VARIANT="cnvcaller" ;;
   esac
 fi

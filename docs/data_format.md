@@ -64,6 +64,10 @@ with the functions in `src/wpcp/features.py`):
 Caches written before this layout (width `max_tokens + 5`, no stats) are rejected with an error asking to
 rebuild them.
 
+Other settings use the same layout in folders named `postchunk_{chunk_size}x{y_bins}_{max_tokens}_rawstats`
+(`y_bins` may be `none`: continuous scaling) and, for ECOLE's input (raw per-position depth, at most 1000
+positions; ablation only), `ecolepos_1000_rawstats`.
+
 The default operating point is:
 
 ```text

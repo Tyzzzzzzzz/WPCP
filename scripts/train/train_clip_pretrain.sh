@@ -16,6 +16,7 @@ WES_ROOT="${WES_ROOT:-$WPCP_DATA_ROOT/paired_wes_wgs_rds/wes_phase3_1kg}"
 WGS_ROOT="${WGS_ROOT:-$WPCP_DATA_ROOT/paired_wes_wgs_rds/wgs_on_exome_targets}"
 LOG_ROOT="${LOG_ROOT:-$WPCP_OUTPUT_ROOT/clip_pretrain}"
 
+# Default learning rate 5e-5 matches the reported run (optimiser state of epoch3.pt).
 export CUDA_VISIBLE_DEVICES
 export PYTHONPATH="$REPO_ROOT/src/pretraining/clip${PYTHONPATH:+:$PYTHONPATH}"
 
@@ -29,7 +30,7 @@ exec "$PYTHON" -m torch.distributed.run --nproc_per_node "$NPROC_PER_NODE" \
   --paired-omics-y-bins 64 \
   --paired-omics-max-len 2048 \
   --batch-size "${BATCH_SIZE:-64}" \
-  --lr "${LEARNING_RATE:-5e-4}" \
+  --lr "${LEARNING_RATE:-5e-5}" \
   --warmup "${WARMUP:-1000}" \
   --wd "${WEIGHT_DECAY:-0.2}" \
   --epochs "${EPOCHS:-3}" \

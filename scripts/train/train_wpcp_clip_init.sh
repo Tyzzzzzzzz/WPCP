@@ -9,7 +9,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 PYTHON="${PYTHON:-python}"
 CLIP_EPOCH="${CLIP_EPOCH:-3}"
-INIT_FROM="${INIT_FROM:-$WPCP_MODEL_ROOT/clip_pretrain/epoch${CLIP_EPOCH}.pt}"
+INIT_FROM="${INIT_FROM:-$REPO_ROOT/checkpoints/clip_pretrain/epoch${CLIP_EPOCH}.pt}"  # shipped with the repo; override with INIT_FROM
 TRAIN_DATASET="${TRAIN_DATASET:-$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000_rawstats}"
 OUTPUT_DIR="${OUTPUT_DIR:-$WPCP_MODEL_ROOT/wpcp_clip_init}"
 RUN_TAG="${RUN_TAG:-wpcp-clip-chaisson}"

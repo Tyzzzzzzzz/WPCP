@@ -12,10 +12,18 @@ The WPCP data archive includes precomputed ExomeDepth and CNVkit outputs under `
   file `$WPCP_DATA_ROOT/reference/hgsvc3/grch38/hglft_genome_64dc_dcbaa0.bed`. The reference panel is
   `$WPCP_DATA_ROOT/baselines/metadata/hgsvc3/reference_samples.txt` (the 25 training donors); the test
   arrays are `$WPCP_DATA_ROOT/test/hgsvc3_grch38/raw_labeled_npy`.
+- **Chaisson.** The same alignment set (IGSR GRCh38 exome alignments converted to BAM, with
+  `GRCh38_full_analysis_set_plus_decoy_hla.fa`) and the same target file
+  `$WPCP_DATA_ROOT/reference/chaisson/hglft_genome_64dc_dcbaa0.bed` (confirmed in B1). The reference panel is
+  `$WPCP_DATA_ROOT/baselines/metadata/chaisson/reference_samples.txt`; the test arrays are
+  `$WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy`.
+
+For both benchmarks the panel file is passed as `BASELINE_REFERENCE_SAMPLES`
+(`$WPCP_DATA_ROOT/baselines/metadata/<benchmark>/reference_samples.txt`).
 
 ## Precomputed Outputs
 
-The Zenodo data folder includes compact precomputed baseline artifacts:
+The Hugging Face data folder includes compact precomputed baseline artifacts:
 
 ```text
 $WPCP_DATA_ROOT/baselines/{benchmark}/{tool}/calls/
@@ -36,21 +44,22 @@ Required environment variables:
 export WPCP_REPO=/path/to/WPCP
 export WPCP_DATA_ROOT=/path/to/wpcp_data
 export WPCP_OUTPUT_ROOT=/path/to/wpcp_outputs
-export BASELINE_BAM_DIR=/path/to/1000g_grch38_exome/bam
-export REFERENCE_FASTA=/path/to/GRCh38_full_analysis_set_plus_decoy_hla.fa
-export BASELINE_REFERENCE_SAMPLES=/path/to/reference_samples.txt
+export WPCP_ALIGN_ROOT=/path/to/alignments          # made by the HGSVC3 build (stage 0)
+export BASELINE_BAM_DIR=$WPCP_ALIGN_ROOT/bam
+export REFERENCE_FASTA=$WPCP_ALIGN_ROOT/reference/GRCh38_full_analysis_set_plus_decoy_hla.fa
+export BASELINE_REFERENCE_SAMPLES=$WPCP_DATA_ROOT/baselines/metadata/<benchmark>/reference_samples.txt
 cd "$WPCP_REPO"
 ```
 
 `BASELINE_BAM_DIR` must contain files named `SAMPLE.exome.bam` and `SAMPLE.exome.bam.bai`.
 
-`BASELINE_REFERENCE_SAMPLES` is a newline-delimited list of normal/reference samples used by ExomeDepth and CNVkit. Test samples are inferred from `$WPCP_DATA_ROOT/test/{benchmark}/raw_labeled_npy` unless `TEST_SAMPLES` is set explicitly.
+`BASELINE_REFERENCE_SAMPLES` is a newline-delimited list of normal/reference samples used by ExomeDepth and CNVkit. Test samples are inferred from the benchmark's test raw arrays (`test/chaisson/raw_labeled_npy`, `test/hgsvc3_grch38/raw_labeled_npy`) unless `TEST_SAMPLES` is set explicitly.
 
 Default target BEDs are:
 
 ```text
 $WPCP_DATA_ROOT/reference/chaisson/hglft_genome_64dc_dcbaa0.bed
-$WPCP_DATA_ROOT/reference/hgsvc3/20130108.exome.targets.1kg.bed
+$WPCP_DATA_ROOT/reference/hgsvc3/grch38/hglft_genome_64dc_dcbaa0.bed
 ```
 
 Override with `TARGET_BED=/path/to/targets.bed` if needed.
@@ -166,6 +175,9 @@ multiple overlapping calls -> first-overlap assignment, with conflicts counted i
 
 This keeps the comparison on the same exon coordinates and labels used by WPCP and ECOLE.
 
-## HGSVC3 Caveat
+## Caveat
 
-The HGSVC3 target BED can contain boundary cases relative to the GRCh38 BAM/reference FASTA used by BAM-based callers. The wrappers report target-bound warnings where possible. HGSVC3 ExomeDepth and CNVkit results should therefore be interpreted as conventional-caller baselines under this projection workflow, not as tuned caller performance.
+ExomeDepth and CNVkit results are conventional-caller baselines under this projection workflow, not tuned
+caller performance. The wrappers report target-bound warnings (targets outside the reference FASTA) where
+possible. The submitted HGSVC3 baseline calls were made against GRCh37 targets; the revision reruns both
+callers on the GRCh38 BAMs and targets of the rebuilt benchmark.

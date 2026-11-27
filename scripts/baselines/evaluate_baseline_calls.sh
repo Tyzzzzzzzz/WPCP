@@ -20,6 +20,14 @@ RAW_DATA_DIR="${RAW_DATA_DIR:-$DEFAULT_RAW_DATA_DIR}"
 PREDICTIONS_ROOT="${PREDICTIONS_ROOT:-$WPCP_OUTPUT_ROOT/baselines/$BENCHMARK/$TOOL/standard_predictions}"
 OUTPUT_CSV="${OUTPUT_CSV:-$WPCP_OUTPUT_ROOT/baselines/$BENCHMARK/$TOOL/metrics_standard.csv}"
 
+PREDICTIONS_DIR="${PREDICTIONS_DIR:-}"  # set to score one prediction folder (no <N>ep folder needed)
+RUN_LABEL="${RUN_LABEL:-0}"
+if [[ -n "$PREDICTIONS_DIR" ]]; then
+  SOURCE_ARGS=(--predictions_dir "$PREDICTIONS_DIR" --run_label "$RUN_LABEL")
+else
+  SOURCE_ARGS=(--outputs_root "$PREDICTIONS_ROOT")
+fi
+
 echo "Evaluate projected baseline predictions"
 echo "BENCHMARK:        $BENCHMARK"
 echo "TOOL:             $TOOL"
@@ -28,7 +36,7 @@ echo "PREDICTIONS_ROOT: $PREDICTIONS_ROOT"
 echo "OUTPUT_CSV:       $OUTPUT_CSV"
 
 "$PYTHON" "$REPO_ROOT/src/wpcp/evaluate.py" \
-  --outputs_root "$PREDICTIONS_ROOT" \
+  "${SOURCE_ARGS[@]}" \
   --raw_data_dir "$RAW_DATA_DIR" \
   --output_csv "$OUTPUT_CSV" \
   --round 3 \
