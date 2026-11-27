@@ -18,6 +18,12 @@ from tqdm import tqdm
 
 ECOLE_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ECOLE_ROOT))
+_SRC_ROOT = str(ECOLE_ROOT.parents[1])  # repo src/, for the shared common.* modules
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+
+from common.repro import dataloader_kwargs, gpu_name, run_info, seed_or_draw, set_seed  # noqa: E402
+from common.timing import Timer, write_json  # noqa: E402
 
 from ecole_epoch_common import (  # noqa: E402
     CNVcaller,
@@ -43,6 +49,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--noise_std", type=float, default=2.0, help="Gaussian noise std for valid read-depth positions.")
     parser.add_argument("--save_prefix", default="ecole_finetuned", help="Checkpoint filename prefix.")
     parser.add_argument("--gpu", default=None, help="Optional CUDA_VISIBLE_DEVICES value.")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="Random seed (shuffling, training noise, Performer features). Default: draw one; it is logged and saved.")
     return parser.parse_args()
 
 
@@ -52,6 +60,8 @@ def summarize_epoch(y_true: np.ndarray, y_pred: np.ndarray) -> Dict[str, float |
 
 def main() -> None:
     args = parse_args()
+    seed = seed_or_draw(args.seed)
+    message(f"Seed: {seed}" + (" (drawn; pass --seed to repeat this run)" if args.seed is None else ""))
 
     if args.gpu is not None and args.gpu != "":
         os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
@@ -75,10 +85,19 @@ def main() -> None:
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    set_seed(seed)  # before any model or tensor is moved to the GPU (also sets cudnn.benchmark = False)
     use_cuda = torch.cuda.is_available()
     device = torch.device("cuda:0" if use_cuda else "cpu")
-    if use_cuda:
-        torch.backends.cudnn.benchmark = True
+    write_json(
+        output_dir / "run_config.json",
+        {
+            "script": "src/baselines/ecole/train_ecole_ft.py",
+            "args": vars(args),
+            "seed": seed,
+            "class_weights": [1.0, 10.0, 1.0],
+            "run_info": run_info(),
+        },
+    )
 
     mean_value, std_value = load_stats(stats_path)
     dataset = EcoleFolderDataset(input_dir, noise_std=args.noise_std)
@@ -90,6 +109,7 @@ def main() -> None:
             shuffle=True,
             use_cuda=use_cuda,
         ),
+        **dataloader_kwargs(seed),
     )
 
     model = CNVcaller().to(device)
@@ -110,7 +130,10 @@ def main() -> None:
     message(f"Output directory: {output_dir}")
     message(f"Batch size: {args.batch_size}; num_workers: {args.num_workers}; noise_std: {args.noise_std}")
 
+    total_timer = Timer().start()
+    epoch_seconds = []
     for epoch in range(1, args.epochs + 1):
+        epoch_timer = Timer().start()
         start_time = time.time()
         model.train()
         total_loss = 0.0
@@ -150,6 +173,19 @@ def main() -> None:
 
         checkpoint_path = output_dir / f"{args.save_prefix}_{epoch}ep.pt"
         torch.save(model.state_dict(), checkpoint_path)
+        epoch_seconds.append(epoch_timer.stop())
+        write_json(
+            output_dir / "timing_train.json",
+            {
+                "epoch_seconds": epoch_seconds,
+                "total_seconds": total_timer.seconds,
+                "samples_per_epoch": len(dataset),
+                "epochs_completed": epoch,
+                "epochs_requested": args.epochs,
+                "gpu": gpu_name(),
+                "seed": seed,
+            },
+        )
 
         elapsed = int(time.time() - start_time)
         message(

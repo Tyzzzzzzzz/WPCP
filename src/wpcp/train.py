@@ -36,10 +36,12 @@ Design rule requested by the user
 """
 
 import os
+import sys
 import math
 import argparse
 import datetime
 from collections import OrderedDict
+from pathlib import Path
 from typing import Dict, Optional, Tuple
 
 import numpy as np
@@ -50,6 +52,12 @@ from torch.utils.data import DataLoader, Dataset
 
 from performer_pytorch import Performer
 from features import STATS_LEN, raw_depth_stats, transform_exon, unpack_cached_example
+
+_SRC_ROOT = str(Path(__file__).resolve().parents[1])  # repo src/, for the shared common.* modules
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+from common.repro import dataloader_kwargs, gpu_name, run_info, seed_or_draw, set_seed  # noqa: E402
+from common.timing import Timer, write_json  # noqa: E402
 
 DEFAULT_CLASS_WEIGHTS = (1.0, 2.0, 2.0)  # label order: [NO-CALL, DUP, DEL]
 
@@ -882,6 +890,12 @@ def parse_args():
     opt_args.add_argument('--max_tokens', type=int, default=1000, help='Postchunk sequence length after chunking and padding.')
     opt_args.add_argument('--config_tag', type=str, default=None, help='Checkpoint config tag used in per-epoch checkpoint names.')
     opt_args.add_argument('-g', '--gpu', help='Specify GPU ID.', required=False)
+    opt_args.add_argument(
+        '--seed',
+        type=int,
+        default=None,
+        help='Random seed (weights, shuffling, Performer features). Default: draw one; it is logged and saved in run_config.json.',
+    )
     opt_args.add_argument('--init_from', type=str, default=None, help='Optional checkpoint to initialize from.')
     opt_args.add_argument(
         '--model_variant',
@@ -911,6 +925,8 @@ def parse_args():
 
 if __name__ == "__main__":
     args = parse_args()
+    seed = seed_or_draw(args.seed)
+    message(f"Seed: {seed}" + (" (drawn; pass --seed to repeat this run)" if args.seed is None else ""))
 
     os.environ['CUDA_DEVICE_ORDER'] = 'PCI_BUS_ID'
     if args.gpu:
@@ -919,6 +935,7 @@ if __name__ == "__main__":
     else:
         message("GPU selection managed externally. Assuming device cuda:0 if CUDA is available.")
 
+    set_seed(seed)  # before any model or tensor is moved to the GPU
     device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
     message(f"Using device: {device}")
     os.makedirs(args.output, exist_ok=True)
@@ -931,6 +948,18 @@ if __name__ == "__main__":
     )
     message(
         f"Checkpoint naming pattern: {checkpoint_prefix}_{config_tag}<N>ep.pt"
+    )
+    write_json(
+        os.path.join(args.output, 'run_config.json'),
+        {
+            'script': 'src/wpcp/train.py',
+            'args': vars(args),
+            'seed': seed,
+            'config_tag': config_tag,
+            'class_weights': list(DEFAULT_CLASS_WEIGHTS),
+            'run_info': run_info(),
+            'started': datetime.datetime.now().isoformat(timespec='seconds'),
+        },
     )
 
     if args.input_format == 'postchunk_cached':
@@ -956,12 +985,13 @@ if __name__ == "__main__":
             include_extreme=args.include_extreme,
             original_seq_len=args.original_seq_len,
         )
-    dataloader_kwargs = {
+    loader_kwargs = {
         'batch_size': args.batch_size,
         'shuffle': True,
         'num_workers': args.num_workers,
+        **dataloader_kwargs(seed),
     }
-    train_loader = DataLoader(dataset, **dataloader_kwargs)
+    train_loader = DataLoader(dataset, **loader_kwargs)
     message(
         f"Dataset loaded. Samples: {len(dataset)} | input_format={args.input_format} | "
         f"sequence_length={SEQUENCE_LENGTH} | config_tag={config_tag}"
@@ -1026,7 +1056,10 @@ if __name__ == "__main__":
     celoss = nn.NLLLoss(weight=class_weights)
 
     message('Starting training...')
+    total_timer = Timer().start()
+    epoch_seconds = []
     for epoch in range(args.epochs):
+        epoch_timer = Timer().start()
         train_loss, train_acc, nocall_prec, dup_prec, del_prec, nocall_recall, dup_recall, del_recall = train_func(
             epoch,
             train_loader,
@@ -1044,6 +1077,19 @@ if __name__ == "__main__":
             epoch + 1,
         )
         torch.save(model.state_dict(), checkpoint_path)
+        epoch_seconds.append(epoch_timer.stop())
+        write_json(
+            os.path.join(args.output, 'timing_train.json'),
+            {
+                'epoch_seconds': epoch_seconds,
+                'total_seconds': total_timer.seconds,
+                'samples_per_epoch': len(dataset),
+                'epochs_completed': epoch + 1,
+                'epochs_requested': args.epochs,
+                'gpu': gpu_name(),
+                'seed': seed,
+            },
+        )
 
         message(f"Epoch: {epoch + 1} complete. Checkpoint saved to {checkpoint_path}")
         message(f"\tLoss: {train_loss:.4f}(train)\t|\tAcc: {train_acc * 100:.1f}%(train)")
@@ -1055,3 +1101,5 @@ if __name__ == "__main__":
             f"\tRecall (NoCall|Dup|Del): "
             f"{nocall_recall * 100:.1f}% | {dup_recall * 100:.1f}% | {del_recall * 100:.1f}%"
         )
+
+    message(f"Training complete in {total_timer.stop():.1f} s. Timing: {os.path.join(args.output, 'timing_train.json')}")

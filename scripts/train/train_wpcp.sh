@@ -22,6 +22,10 @@ CONFIG_TAG="${CONFIG_TAG:-postchunk${MAX_TOKENS}_${CS}x${YB}y}"
 
 mkdir -p "$OUTPUT_DIR"
 
+SEED="${SEED:-}"  # optional; passed as --seed only when set
+SEED_ARGS=()
+if [[ -n "$SEED" ]]; then SEED_ARGS=(--seed "$SEED"); fi
+
 exec "$PYTHON" -u "$REPO_ROOT/src/wpcp/train.py" \
   --input "$TRAIN_DATASET" \
   --output "$OUTPUT_DIR/$RUN_TAG/$CONFIG_TAG" \
@@ -34,5 +38,5 @@ exec "$PYTHON" -u "$REPO_ROOT/src/wpcp/train.py" \
   --input_format postchunk_cached \
   --max_tokens "$MAX_TOKENS" \
   --config_tag "$CONFIG_TAG" \
-  --include_extreme
-
+  --include_extreme \
+  ${SEED_ARGS[@]+"${SEED_ARGS[@]}"}

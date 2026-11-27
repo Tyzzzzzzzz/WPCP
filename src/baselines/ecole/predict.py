@@ -13,6 +13,12 @@ from tqdm import tqdm
 
 ECOLE_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ECOLE_ROOT))
+_SRC_ROOT = str(ECOLE_ROOT.parents[1])  # repo src/, for the shared common.* modules
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+
+from common.repro import freeze_performer_projections, gpu_name, run_info, set_seed  # noqa: E402
+from common.timing import Timer, write_json  # noqa: E402
 
 from ecole_epoch_common import (  # noqa: E402
     EcoleRawPredictionDataset,
@@ -32,6 +38,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--stats_path", required=True, help="Path to ecole_stats.txt.")
     parser.add_argument("--batch_size", type=int, default=64, help="Inference batch size.")
     parser.add_argument("--num_workers", type=int, default=4, help="DataLoader worker count.")
+    parser.add_argument("--seed", type=int, default=0, help="Random seed (default 0). Inference is deterministic either way.")
     return parser.parse_args()
 
 
@@ -70,10 +77,25 @@ def main() -> None:
         raise FileNotFoundError(f"No *_labeled_data.npy files found under {input_path}")
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    set_seed(args.seed)  # before any model or tensor is moved to the GPU
+    total_timer = Timer().start()
     use_cuda = torch.cuda.is_available()
     device = torch.device("cuda:0" if use_cuda else "cpu")
     mean_value, std_value = load_stats(stats_path)
     model = build_model(model_path, device)
+    n_frozen = freeze_performer_projections(model)
+    message(f"Seed: {args.seed}; Performer projections frozen in {n_frozen} attention modules (no redraw at inference)")
+    write_json(
+        output_dir / "run_config.json",
+        {
+            "script": "src/baselines/ecole/predict.py",
+            "args": vars(args),
+            "seed": args.seed,
+            "performer_modules_frozen": n_frozen,
+            "run_info": run_info(),
+        },
+    )
+    per_sample_timing = []
 
     message(f"Device: {device}")
     message(f"Model: {model_path}")
@@ -85,6 +107,7 @@ def main() -> None:
         for npy_path in npy_paths:
             sample_name = npy_path.stem
             message(f"Processing sample: {sample_name}")
+            sample_timer = Timer().start()
             dataset = EcoleRawPredictionDataset(npy_path)
             if len(dataset) == 0:
                 message(f"No valid exons after length filtering for {npy_path.name}; skipping.")
@@ -119,8 +142,20 @@ def main() -> None:
 
             output_path = output_dir / f"{sample_name}.csv"
             pd.DataFrame(rows).to_csv(output_path, index=False)
-            message(f"Saved predictions: {output_path}")
+            per_sample_timing.append({"sample": sample_name, "n_targets_predicted": len(rows), "seconds": sample_timer.stop()})
+            message(f"Saved predictions: {output_path} ({per_sample_timing[-1]['seconds']:.2f} s)")
 
+    write_json(
+        output_dir / "timing_predict.json",
+        {
+            "per_sample": per_sample_timing,
+            "total_seconds": total_timer.stop(),
+            "batch_size": args.batch_size,
+            "num_workers": args.num_workers,
+            "gpu": gpu_name(),
+            "model": str(model_path),
+        },
+    )
     message("Sparse ECOLE inference complete.")
 
 

@@ -20,6 +20,10 @@ STATS_PATH="${STATS_PATH:-$REPO_ROOT/src/baselines/ecole/ecole_stats.txt}"
 
 mkdir -p "$OUTPUT_DIR/$RUN_TAG"
 
+SEED="${SEED:-}"  # optional; passed as --seed only when set
+SEED_ARGS=()
+if [[ -n "$SEED" ]]; then SEED_ARGS=(--seed "$SEED"); fi
+
 exec "$PYTHON" -u "$REPO_ROOT/src/baselines/ecole/train_ecole_ft.py" \
   --input "$TRAIN_DATASET" \
   --output "$OUTPUT_DIR/$RUN_TAG" \
@@ -28,4 +32,5 @@ exec "$PYTHON" -u "$REPO_ROOT/src/baselines/ecole/train_ecole_ft.py" \
   --epochs "$EPOCHS" \
   --learning_rate "$LEARNING_RATE" \
   --batch_size "$BATCH_SIZE" \
-  --num_workers "$NUM_WORKERS"
+  --num_workers "$NUM_WORKERS" \
+  ${SEED_ARGS[@]+"${SEED_ARGS[@]}"}

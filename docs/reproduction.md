@@ -178,6 +178,33 @@ scripts/train/train_ecole_ft.sh
 The Chaisson ECOLE folders are built the same way by `scripts/preprocess/chaisson/preprocess_raw_data.sh`
 (default output `finetune/chaisson/class_dataset_frontpad`).
 
+## Seeds and timing
+
+Every training and prediction script (WPCP and ECOLE) takes `--seed` (wrappers: `SEED=...`).
+
+- **Training** (`src/wpcp/train.py`, `src/baselines/ecole/train_ecole_ft.py`): `--seed` seeds Python,
+  numpy, torch and CUDA, enables deterministic algorithms, and seeds the DataLoader shuffle and its
+  workers (ECOLE's training noise). Without `--seed`, a seed is drawn, printed in the first log lines and
+  saved, so any run can be repeated. The output folder gets:
+  - `run_config.json`: all arguments, the seed, the config tag and class weights, and `run_info`
+    (git commit, host, conda env, Python/torch/numpy/pandas, CUDA/cuDNN, GPU, driver, CPU);
+  - `timing_train.json`: `epoch_seconds`, `total_seconds`, `samples_per_epoch`, `gpu`.
+- **Prediction** (`src/wpcp/predict.py`, `src/baselines/ecole/predict.py`, default `--seed 0`): after the
+  checkpoint is loaded, the Performer's random-feature redraw is switched off
+  (`feature_redraw_interval = None` on every `FastAttention` module), so inference uses the projection
+  matrix saved with the trained model and gives identical predictions on every run. (The Performer
+  otherwise draws a new matrix every 1000 forward calls, also in eval mode.) The prediction folder gets
+  `run_config.json` and `timing_predict.json` (`per_sample` seconds per exome from loading the array to
+  writing its CSV, `total_seconds`, `batch_size`, `num_workers`, `gpu`, model path).
+
+Example:
+
+```bash
+SEED=1 TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/postchunk_3x30_1000_rawstats \
+OUTPUT_DIR=$WPCP_MODEL_ROOT/revision RUN_TAG=wpcp-hgsvc3-s1 scripts/train/train_wpcp.sh
+SEED=0 MODEL_PATH=... TEST_DATASET=... PREDICTION_DIR=... scripts/test/predict_wpcp.sh
+```
+
 ## 6. Predict
 
 Use a newly finetuned checkpoint or one of the included checkpoints.

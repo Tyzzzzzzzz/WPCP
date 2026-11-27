@@ -21,10 +21,12 @@ Update:
 """
 
 import os
+import sys
 import argparse
 import datetime
 import math
 from collections import OrderedDict
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -35,6 +37,12 @@ from tqdm import tqdm
 
 from performer_pytorch import Performer
 from features import raw_depth_stats, transform_exon
+
+_SRC_ROOT = str(Path(__file__).resolve().parents[1])  # repo src/, for the shared common.* modules
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+from common.repro import freeze_performer_projections, gpu_name, run_info, set_seed  # noqa: E402
+from common.timing import Timer, write_json  # noqa: E402
 
 
 # ----------------------------
@@ -568,6 +576,7 @@ def main():
     )
     opt_args.add_argument("-bs", "--batch_size", help="Batch size for inference.", type=int, default=256)
     opt_args.add_argument("-g", "--gpu", help="Specify GPU ID.", required=False)
+    opt_args.add_argument("--seed", type=int, default=0, help="Random seed (default 0). Inference is deterministic either way.")
     opt_args.add_argument("--num_workers", help="DataLoader num_workers.", type=int, default=4)
     opt_args.add_argument(
         "--preprocess_mode",
@@ -592,10 +601,13 @@ def main():
     else:
         message("GPU selection managed by scheduler. Assuming device cuda:0 if available.")
 
+    set_seed(args.seed)  # before any model or tensor is moved to the GPU
+    message(f"Seed: {args.seed}")
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
     message(f"Using device: {device}")
 
     os.makedirs(args.output, exist_ok=True)
+    total_timer = Timer().start()
 
     # Model constants (must match training)
     if args.preprocess_mode == "postchunk":
@@ -622,7 +634,21 @@ def main():
         device=device,
     )
     message(f"Resolved model variant: {resolved_model_variant}")
-    message("Model loaded successfully.")
+    n_frozen = freeze_performer_projections(model)
+    message(f"Model loaded successfully. Performer projections frozen in {n_frozen} attention modules (no redraw at inference).")
+    write_json(
+        os.path.join(args.output, "run_config.json"),
+        {
+            "script": "src/wpcp/predict.py",
+            "args": vars(args),
+            "seed": args.seed,
+            "resolved_model_variant": resolved_model_variant,
+            "performer_modules_frozen": n_frozen,
+            "run_info": run_info(),
+            "started": datetime.datetime.now().isoformat(timespec="seconds"),
+        },
+    )
+    per_sample_timing = []
 
     # Resolve input (.npy file OR folder)
     input_path = os.path.abspath(args.input)
@@ -648,6 +674,7 @@ def main():
         file_name = os.path.basename(full_file_path)
         sample_name = os.path.splitext(file_name)[0].split("_labeled_data.npy")[0]
         message(f"Processing sample: {sample_name} ({file_name})")
+        sample_timer = Timer().start()
 
         dataset = RawPredictionDataset(
             npy_file_path=full_file_path,
@@ -692,8 +719,22 @@ def main():
         output_df = pd.DataFrame(all_results)
         output_path = os.path.join(args.output, f"{sample_name}.csv")
         output_df.to_csv(output_path, index=False, header=True)
-        message(f"Saved predictions for {sample_name} to {output_path}")
+        per_sample_timing.append(
+            {"sample": sample_name, "n_targets_predicted": len(all_results), "seconds": sample_timer.stop()}
+        )
+        message(f"Saved predictions for {sample_name} to {output_path} ({per_sample_timing[-1]['seconds']:.2f} s)")
 
+    write_json(
+        os.path.join(args.output, "timing_predict.json"),
+        {
+            "per_sample": per_sample_timing,
+            "total_seconds": total_timer.stop(),
+            "batch_size": args.batch_size,
+            "num_workers": args.num_workers,
+            "gpu": gpu_name(),
+            "model": os.path.abspath(args.model),
+        },
+    )
     message("Inference complete.")
 
 

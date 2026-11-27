@@ -29,6 +29,10 @@ fi
 
 mkdir -p "$OUTPUT_DIR"
 
+SEED="${SEED:-}"  # optional; passed as --seed only when set
+SEED_ARGS=()
+if [[ -n "$SEED" ]]; then SEED_ARGS=(--seed "$SEED"); fi
+
 exec "$PYTHON" -u "$REPO_ROOT/src/wpcp/train.py" \
   --input "$TRAIN_DATASET" \
   --output "$OUTPUT_DIR/$RUN_TAG/$CONFIG_TAG" \
@@ -43,5 +47,5 @@ exec "$PYTHON" -u "$REPO_ROOT/src/wpcp/train.py" \
   --config_tag "$CONFIG_TAG" \
   --include_extreme \
   --init_from "$INIT_FROM" \
-  --model_variant clip
-
+  --model_variant clip \
+  ${SEED_ARGS[@]+"${SEED_ARGS[@]}"}

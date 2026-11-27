@@ -17,11 +17,15 @@ NUM_WORKERS="${NUM_WORKERS:-4}"
 
 mkdir -p "$PREDICTION_DIR"
 
+SEED="${SEED:-}"  # optional; passed as --seed only when set
+SEED_ARGS=()
+if [[ -n "$SEED" ]]; then SEED_ARGS=(--seed "$SEED"); fi
+
 exec "$PYTHON" -u "$REPO_ROOT/src/baselines/ecole/predict.py" \
   --model "$MODEL_PATH" \
   --input "$TEST_DATASET" \
   --output "$PREDICTION_DIR" \
   --stats_path "$STATS_PATH" \
   --batch_size "$BATCH_SIZE" \
-  --num_workers "$NUM_WORKERS"
-
+  --num_workers "$NUM_WORKERS" \
+  ${SEED_ARGS[@]+"${SEED_ARGS[@]}"}

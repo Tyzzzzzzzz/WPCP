@@ -25,6 +25,10 @@ fi
 
 mkdir -p "$PREDICTION_DIR"
 
+SEED="${SEED:-}"  # optional; passed as --seed only when set
+SEED_ARGS=()
+if [[ -n "$SEED" ]]; then SEED_ARGS=(--seed "$SEED"); fi
+
 exec "$PYTHON" -u "$REPO_ROOT/src/wpcp/predict.py" \
   --model "$MODEL_PATH" \
   --model_variant "$MODEL_VARIANT" \
@@ -36,4 +40,5 @@ exec "$PYTHON" -u "$REPO_ROOT/src/wpcp/predict.py" \
   --y_bins "$YB" \
   --preprocess_mode postchunk \
   --max_tokens "$MAX_TOKENS" \
-  --include_extreme
+  --include_extreme \
+  ${SEED_ARGS[@]+"${SEED_ARGS[@]}"}
