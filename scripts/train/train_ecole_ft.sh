@@ -9,7 +9,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 : "${ECOLE_BASE_MODEL:?Set ECOLE_BASE_MODEL to the base ECOLE checkpoint}"
 
 PYTHON="${PYTHON:-python}"
-TRAIN_DATASET="${TRAIN_DATASET:-$WPCP_DATA_ROOT/finetune/chaisson/class_dataset}"
+TRAIN_DATASET="${TRAIN_DATASET:-$WPCP_DATA_ROOT/finetune/chaisson/class_dataset_frontpad}"
 OUTPUT_DIR="${OUTPUT_DIR:-$WPCP_MODEL_ROOT/ecole_ft}"
 RUN_TAG="${RUN_TAG:-ecole-ft-chaisson}"
 EPOCHS="${EPOCHS:-20}"

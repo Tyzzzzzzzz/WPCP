@@ -155,6 +155,29 @@ Each run saves checkpoints per epoch under:
 $WPCP_MODEL_ROOT/<model_group>/<run_tag>/postchunk1000_3x30y/
 ```
 
+### ECOLE-FT-HGSVC3 training data
+
+ECOLE fine-tuning reads ECOLE-format class folders. Stage 4 builds them from the GRCh38 HGSVC3 arrays,
+front-padded with -1 exactly as ECOLE's prediction input (`[-1 … | depth | 0, 0, end, start, chr]`,
+layout `ecole_frontpad_v2`); `EcoleFolderDataset` rejects old end-padded files. WPCP does not use these
+folders (its cache comes from `preprocess_raw_data_postchunk.py`).
+
+```bash
+G=$WPCP_DATA_ROOT/reference/hgsvc3/grch38
+RAW_DIR=$G/Raw_Data \
+FINETUNE_OUTPUT=$G/Finetune_ecole_frontpad TEST_OUTPUT=$G/Test_ecole_frontpad \
+SUMMARY=$G/split_preprocess_summary.csv \
+scripts/preprocess/hgsvc3/stage4_split_preprocess_hgsvc3.sh
+
+ECOLE_BASE_MODEL=$WPCP_CHECKPOINT_ROOT/ecole/ecole_base/ecole_model.pt \
+TRAIN_DATASET=$G/Finetune_ecole_frontpad \
+OUTPUT_DIR=$WPCP_MODEL_ROOT/revision RUN_TAG=ecoleft-hgsvc3-s1 \
+scripts/train/train_ecole_ft.sh
+```
+
+The Chaisson ECOLE folders are built the same way by `scripts/preprocess/chaisson/preprocess_raw_data.sh`
+(default output `finetune/chaisson/class_dataset_frontpad`).
+
 ## 6. Predict
 
 Use a newly finetuned checkpoint or one of the included checkpoints.

@@ -1,15 +1,31 @@
 #!/usr/bin/env python3
-"""Split HGSVC3 raw labeled arrays and create per-exon class-folder datasets."""
+"""Split HGSVC3 raw labeled arrays into ECOLE-format class folders for ECOLE fine-tuning.
+
+Each kept exon is saved as the (1, 1005) ECOLE input, front-padded with -1 exactly as ECOLE builds it
+at training and prediction time (``build_ecole_input`` in src/baselines/ecole/ecole_inputs.py):
+
+    [ -1 ... -1 | depth (<= 1000 values) | 0, 0, end, start, chr_int ]
+
+These folders are used only for ECOLE fine-tuning (layout ``ecole_frontpad_v2``). The WPCP training
+cache is built separately by scripts/preprocess/postchunk/preprocess_raw_data_postchunk.py.
+"""
 
 from __future__ import annotations
 
 import argparse
 import csv
+import sys
 from collections import Counter
 from pathlib import Path
 
 import numpy as np
 from tqdm import tqdm
+
+# numpy-only ECOLE input builder, found relative to this file (no torch needed).
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src" / "baselines" / "ecole"))
+from ecole_inputs import EXON_SIZE, build_ecole_input  # noqa: E402
+
+LAYOUT = "ecole_frontpad_v2"
 
 
 LABEL_TO_DIR = {
@@ -22,22 +38,6 @@ LABEL_TO_DIR = {
 def read_samples(path: Path) -> list[str]:
     with path.open() as handle:
         return [line.strip() for line in handle if line.strip() and not line.startswith("#")]
-
-
-def chromosome_to_int(chromosome: str) -> int:
-    chrom = str(chromosome).replace("chr", "")
-    if chrom == "Y":
-        return 23
-    if chrom == "X":
-        return 24
-    return int(chrom)
-
-
-def pad_read_depth(rds_list: list[float] | np.ndarray, max_len: int) -> np.ndarray:
-    padded = np.full(max_len, -1.0, dtype=np.float32)
-    rds = np.asarray(rds_list, dtype=np.float32)
-    padded[: len(rds)] = rds
-    return padded
 
 
 def preprocess_split(
@@ -89,16 +89,12 @@ def preprocess_split(
             if dry_run:
                 continue
 
-            padded_rds = pad_read_depth(rds_list, max_len)
-            metadata = np.array(
-                [0, 0, float(end), float(start), float(chromosome_to_int(chromosome))],
-                dtype=np.float32,
-            )
-            final_data = np.concatenate([padded_rds, metadata])[np.newaxis, :]
+            final_data = build_ecole_input(rds_list, chromosome, start, end)
             save_path = output_dir / LABEL_TO_DIR[label] / f"{sample}_datapoint_{row_index}.npy"
             np.save(save_path, final_data)
 
     return {
+        "layout": LAYOUT,
         "split": split_name,
         "samples": len(samples),
         "missing_samples": ",".join(missing_samples),
@@ -119,6 +115,7 @@ def preprocess_split(
 def write_summary(summary_path: Path, rows: list[dict[str, int | str]]) -> None:
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     fieldnames = [
+        "layout",
         "split",
         "samples",
         "missing_samples",
@@ -150,13 +147,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--finetune_output", type=Path, required=True)
     parser.add_argument("--test_output", type=Path, required=True)
     parser.add_argument("--summary", type=Path, required=True)
-    parser.add_argument("--max_len", type=int, default=1000)
+    parser.add_argument("--max_len", type=int, default=EXON_SIZE, help="Longest depth kept (at most 1000, ECOLE's input size).")
     parser.add_argument("--dry_run", action="store_true")
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
+    if args.max_len > EXON_SIZE:
+        raise SystemExit(f"--max_len {args.max_len} > {EXON_SIZE}: ECOLE's input holds at most {EXON_SIZE} depth values")
     rows = [
         preprocess_split(
             "Finetune",

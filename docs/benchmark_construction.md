@@ -69,7 +69,10 @@ outputs go under `$WPCP_DATA_ROOT/reference/hgsvc3/grch38/`.
    (`frac_equal ≥ 0.999`).
 7. **Split** — `scripts/preprocess/make_split_folders.py` builds
    `finetune/hgsvc3_grch38/raw_labeled_npy` (25 donors) and `test/hgsvc3_grch38/raw_labeled_npy` (7 donors).
-8. **Caches** — stage 4 and the postchunk scripts build the training folders from the finetune split.
+8. **Training folders** — the WPCP cache (`postchunk_3x30_1000_rawstats`) is built from the finetune split by
+   `scripts/preprocess/postchunk/preprocess_raw_data_postchunk.py`. Stage 4
+   (`stage4_split_preprocess_hgsvc3.py`) builds the front-padded ECOLE-format class folders
+   `Finetune_ecole_frontpad/` and `Test_ecole_frontpad/`, used only for ECOLE fine-tuning.
 
 The exact commands are in `docs/reproduction_commands.md`.
 

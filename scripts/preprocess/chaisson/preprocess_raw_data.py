@@ -1,19 +1,20 @@
-import numpy as np
-import os
-from tqdm import tqdm
+"""Build ECOLE-format class folders (front-padded) from Chaisson raw labeled arrays, for ECOLE fine-tuning.
+
+Each kept exon is saved as the (1, 1005) ECOLE input built by ``build_ecole_input``
+(src/baselines/ecole/ecole_inputs.py), front-padded with -1 exactly as ECOLE's prediction input:
+[ -1 ... -1 | depth (<= 1000 values) | 0, 0, end, start, chr_int ].
+"""
 import argparse
+import os
+import sys
+from pathlib import Path
 
+import numpy as np
+from tqdm import tqdm
 
-def pad_sequences(sequences, maxlen, dtype=np.float32, padding="post", value=-1.0):
-    if padding != "post":
-        raise ValueError("Only post-padding is supported.")
-    out = np.full((len(sequences), maxlen), value, dtype=dtype)
-    for row_idx, seq in enumerate(sequences):
-        arr = np.asarray(seq, dtype=dtype)
-        length = min(arr.shape[0], maxlen)
-        if length:
-            out[row_idx, :length] = arr[:length]
-    return out
+# numpy-only ECOLE input builder, found relative to this file (no torch needed).
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src" / "baselines" / "ecole"))
+from ecole_inputs import EXON_SIZE, build_ecole_input  # noqa: E402
 
 
 # --- Main Preprocessing Function ---
@@ -22,9 +23,11 @@ def main():
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("-i", "--input", help="Path to the directory with raw, multi-line .npy files.", required=True)
     parser.add_argument("-o", "--output", help="Path to the output directory for the base dataset.", required=True)
-    parser.add_argument("--max_len", type=int, default=1000, help="Maximum sequence length of the read-depth signal to pad to.")
-    
+    parser.add_argument("--max_len", type=int, default=EXON_SIZE, help="Longest read-depth signal kept (at most 1000, ECOLE's input size).")
+
     args = parser.parse_args()
+    if args.max_len > EXON_SIZE:
+        raise SystemExit(f"--max_len {args.max_len} > {EXON_SIZE}: ECOLE's input holds at most {EXON_SIZE} depth values")
 
     # --- Setup Output Directories ---
     DELETION_FOLDER = os.path.join(args.output, "deletion")
@@ -37,7 +40,7 @@ def main():
     os.makedirs(NOCALL_FOLDER, exist_ok=True)
     
     print(f"[*] Creating the base training dataset in: {args.output}")
-    print(f"[*] Padding read-depth signals to max length: {args.max_len}")
+    print(f"[*] ECOLE input layout: front-padded (1, 1005); depth longer than {args.max_len} skipped")
 
     sample_files = [f for f in os.listdir(args.input) if f.endswith('_labeled_data.npy')]
     all_samples_names = sorted(list(set([f.split("_labeled_data.npy")[0] for f in sample_files])))
@@ -56,32 +59,10 @@ def main():
             if not isinstance(rds_list, (list, np.ndarray)) or len(rds_list) == 0 or len(rds_list) > args.max_len:
                 continue
 
-            # --- 2. Pad the RAW read-depth signal ---
-            # The value -1.0 is used for padding, as read depths are non-negative.
-            padded_rds = pad_sequences(
-                [rds_list], 
-                maxlen=args.max_len, 
-                dtype=np.float32, 
-                padding='post', 
-                value=-1.0
-            )[0] # Get the first (and only) padded sequence
-            
-            # --- 3. Convert Chromosome string to integer ---
-            if 'Y' in crs_str: crs_int = 23
-            elif 'X' in crs_str: crs_int = 24
-            else: crs_int = int(crs_str.replace('chr', ''))
-            
-            # --- 4. Append metadata in the exact original format ---
-            # The final vector will be the padded signal followed by 5 metadata values.
-            # Total length will be max_len + 5.
-            metadata = np.array([0, 0, float(end), float(start), float(crs_int)], dtype=np.float32)
-            final_data = np.concatenate([padded_rds, metadata])
-            
-            # --- 5. Add the required "channel" dimension for PyTorch ---
-            # This changes the shape from (1005,) to (1, 1005)
-            final_data_to_save = final_data[np.newaxis, :]
+            # --- 2. Build the ECOLE input exactly as at prediction time (front padding) ---
+            final_data_to_save = build_ecole_input(rds_list, crs_str, start, end)
 
-            # --- 6. Save to the correct labeled folder ---
+            # --- 3. Save to the correct labeled folder ---
             if label == '<NO-CALL>':
                 save_path = os.path.join(NOCALL_FOLDER, f"{item}_datapoint_{i}.npy")
             elif label == '<DUP>':

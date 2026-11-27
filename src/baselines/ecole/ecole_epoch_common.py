@@ -12,10 +12,9 @@ from einops import rearrange
 from torch.utils.data import Dataset
 
 from performer_pytorch import Performer
+from ecole_inputs import EXON_SIZE, PADDED_SIZE, build_ecole_input, convert_chr_to_integer, is_front_padded, pad_one_pre  # noqa: F401
 
 
-EXON_SIZE = 1000
-PADDED_SIZE = 1005
 MASK_SIZE = 1006
 PATCH_SIZE = 1
 NO_LAYERS = 3
@@ -51,17 +50,6 @@ def message(text: str) -> None:
     print(f"[{timestamp}]\tECOLE:\t{text}", flush=True)
 
 
-def convert_chr_to_integer(chr_value: object) -> int:
-    chr_str = str(chr_value)
-    if chr_str.startswith("chr"):
-        chr_str = chr_str[3:]
-    if chr_str == "Y":
-        return 23
-    if chr_str == "X":
-        return 24
-    return int(chr_str)
-
-
 def chr_to_string(chr_value: object) -> str:
     chr_int = convert_chr_to_integer(chr_value)
     if chr_int == 23:
@@ -83,15 +71,6 @@ def load_stats(stats_path: Path) -> Tuple[float, float]:
         line = handle.readline().strip()
     mean_str, std_str = [item.strip() for item in line.split(",")]
     return float(mean_str), float(std_str)
-
-
-def pad_one_pre(sequence: Sequence[float], maxlen: int = PADDED_SIZE, value: float = -1.0) -> np.ndarray:
-    padded = np.full((maxlen,), value, dtype=np.float32)
-    seq = np.asarray(sequence, dtype=np.float32)
-    if seq.shape[0] > maxlen:
-        seq = seq[-maxlen:]
-    padded[-seq.shape[0] :] = seq
-    return padded
 
 
 class PositionalEmbedding(nn.Module):
@@ -211,6 +190,12 @@ class EcoleFolderDataset(Dataset):
         exon = np.load(path, allow_pickle=True).astype(np.float32, copy=True)
         if exon.shape != (1, PADDED_SIZE):
             exon = exon.reshape(1, PADDED_SIZE).astype(np.float32, copy=False)
+        if not is_front_padded(exon):
+            raise ValueError(
+                f"end-padded ECOLE training file (old layout); rebuild it with the fixed builder "
+                f"(scripts/preprocess/hgsvc3/stage4_split_preprocess_hgsvc3.py or "
+                f"scripts/preprocess/chaisson/preprocess_raw_data.py): {path}"
+            )
 
         if self.noise_std > 0:
             valid_mask = exon[:, :EXON_SIZE] != -1.0
@@ -242,16 +227,13 @@ class EcoleRawPredictionDataset(Dataset):
         row = self.rows[self.valid_indices[index]]
         sample = str(row[0])
         chr_value = row[1]
-        chr_int = convert_chr_to_integer(chr_value)
         chr_string = chr_to_string(chr_value)
         start = int(row[2])
         end = int(row[3])
         label_text = str(row[5])
         label_id = parse_label(label_text)
 
-        read_depth = list(row[4])
-        read_depth.extend([0, 0, end, start, chr_int])
-        exon = pad_one_pre(read_depth)[None, :]
+        exon = build_ecole_input(row[4], chr_value, start, end)
 
         return {
             "exon": torch.from_numpy(exon),
