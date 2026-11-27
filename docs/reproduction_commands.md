@@ -226,8 +226,49 @@ done
 
 ## 10. Analyses
 
-A8, filled in later.
+```bash
+conda activate wpcp
+D=$WPCP_DATA_ROOT; G=$D/reference/hgsvc3/grch38; A=$WPCP_OUTPUT_ROOT/revision/analysis; mkdir -p $A
+# (a) label counts per donor and per set (Table S1, construction table, old vs new HGSVC3 arrays)
+python scripts/analysis/label_counts.py \
+  --set hgsvc3_train=$D/finetune/hgsvc3_grch38/raw_labeled_npy --set hgsvc3_test=$D/test/hgsvc3_grch38/raw_labeled_npy \
+  --set hgsvc3_train20=$D/finetune/hgsvc3_grch38_train20/raw_labeled_npy --set hgsvc3_val5=$D/val/hgsvc3_grch38_val5/raw_labeled_npy \
+  --set chaisson_train=$D/finetune/chaisson/raw_labeled_npy --set chaisson_test=$D/test/chaisson/raw_labeled_npy \
+  --set hgsvc3_submitted_train=$D/finetune/hgsvc3/raw_labeled_npy --set hgsvc3_submitted_test=$D/test/hgsvc3/raw_labeled_npy \
+  --out $A/label_counts.csv
+# (b) Table 1 on the new arrays; acceptance check: the submitted arrays reproduce the paper's Table 1
+python scripts/analysis/length_distribution.py \
+  --dataset HGSVC3=$D/finetune/hgsvc3_grch38/raw_labeled_npy,$D/test/hgsvc3_grch38/raw_labeled_npy \
+  --dataset Chaisson=$D/finetune/chaisson/raw_labeled_npy,$D/test/chaisson/raw_labeled_npy \
+  --out $A/table1_lengths.csv --latex $A/table1_lengths.tex
+python scripts/analysis/length_distribution.py \
+  --dataset HGSVC3_submitted=$D/finetune/hgsvc3/raw_labeled_npy,$D/test/hgsvc3/raw_labeled_npy \
+  --dataset Chaisson=$D/finetune/chaisson/raw_labeled_npy,$D/test/chaisson/raw_labeled_npy \
+  --out $A/table1_lengths_submitted.csv
+# (d) ECOLE-FT-EXPERT reconciliation with the ECOLE paper (predictions before filling)
+python scripts/analysis/ecole_protocol_rescore.py --predictions_dir $P/chaisson/ecoleft-expert \
+  --raw_data_dir $D/test/chaisson/raw_labeled_npy --out $A/chaisson
+# (e) HGSVC3 VCF and construction counts
+python scripts/analysis/hgsvc3_vcf_counts.py --vcf $D/reference/hgsvc3/variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz \
+  --samples $D/reference/hgsvc3/split_finetune_samples.txt $D/reference/hgsvc3/split_test_samples.txt \
+  --overlap_cases $G/Raw_Data/overlap_cases.csv --build_summary $G/Raw_Data/summary.csv \
+  --chaisson_check $A/hgsvc3_vs_chaisson_arrays.csv --targets $G/hglft_genome_64dc_dcbaa0.bed --out $A/hgsvc3
+```
+
+The fill counts of every scored run are written by the evaluators (`FILL_SUMMARY_CSV`, block 9).
 
 ## 11. Tables and figures
 
-A8, filled in later.
+```bash
+conda activate wpcp
+T=$WPCP_OUTPUT_ROOT/revision/tables; F=$WPCP_OUTPUT_ROOT/revision/figures
+python scripts/analysis/make_runs_manifest.py --models $M --predictions $P --metrics $S --out $T/runs_manifest.csv --require_all
+python scripts/analysis/aggregate_results.py --manifest $T/runs_manifest.csv --out_dir $T
+python scripts/figures/plot_benchmarks.py --chaisson $T/table_chaisson.csv --hgsvc3 $T/table_hgsvc3.csv --out $F/fig3_benchmarks
+python scripts/figures/plot_stability.py --table $T/table_stability.csv --out $F/fig_stability
+python scripts/figures/plot_clip.py --table $T/table_clip.csv --out $F/fig_clip      # fig_clip_chaisson.*, fig_clip_hgsvc3.*
+```
+
+Outputs: `table_{chaisson,hgsvc3,per_seed,ablation,stability,fill,timing,clip}.{csv,tex}`, `environment_check.csv`
+(the script stops if runs used different torch / CUDA / GPU / driver, unless `--allow_mixed_env`), and the
+figures `fig3_benchmarks`, `fig_stability`, `fig_clip_chaisson`, `fig_clip_hgsvc3` (`.pdf` and `.png`).

@@ -31,6 +31,21 @@ LABEL_TO_ID = {
     2: 2,
 }
 
+FILL_COLUMNS = [
+    "ep",
+    "sample",
+    "raw_rows",
+    "predicted_directly",
+    "filled",
+    "filled_true_del",
+    "filled_true_dup",
+    "filled_true_nocall",
+    "filled_pred_del",
+    "filled_pred_dup",
+    "filled_pred_nocall",
+    "unmatched_predictions",
+]
+
 COLUMNS = [
     "ep",
     "precision_del",
@@ -59,6 +74,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--raw_data_dir", required=True, help="Folder containing raw *_labeled_data.npy files.")
     parser.add_argument("--output_csv", required=True, help="Output plot-compatible metrics CSV.")
     parser.add_argument("--round", type=int, default=3, help="Decimal places for output metrics.")
+    parser.add_argument(
+        "--fill_summary_csv",
+        default=None,
+        help="Optional CSV with fill counts: one row per donor plus TOTAL (per evaluated folder). "
+        "The metric CSV is unchanged.",
+    )
     return parser.parse_args()
 
 
@@ -250,9 +271,30 @@ def discover_epoch_dirs(outputs_root: Path) -> list[tuple[int, Path]]:
     return sorted(nested, key=lambda item: item[0])
 
 
-def compute_epoch_metrics(epoch: int, epoch_dir: Path, raw_data_dir: Path) -> tuple[dict[str, float | int], dict[str, int]]:
+def fill_row(epoch, sample: str, raw_labels: np.ndarray, direct: np.ndarray, filled_pred: np.ndarray, unmatched: int) -> dict:
+    """Fill counts for one donor: which targets were predicted directly and which were filled (and with what)."""
+    was_filled = direct == -1
+    true_f, pred_f = raw_labels[was_filled], filled_pred[was_filled]
+    return {
+        "ep": epoch,
+        "sample": sample,
+        "raw_rows": int(raw_labels.shape[0]),
+        "predicted_directly": int(np.sum(~was_filled)),
+        "filled": int(np.sum(was_filled)),
+        "filled_true_del": int(np.sum(true_f == 2)),
+        "filled_true_dup": int(np.sum(true_f == 1)),
+        "filled_true_nocall": int(np.sum(true_f == 0)),
+        "filled_pred_del": int(np.sum(pred_f == 2)),
+        "filled_pred_dup": int(np.sum(pred_f == 1)),
+        "filled_pred_nocall": int(np.sum(pred_f == 0)),
+        "unmatched_predictions": int(unmatched),
+    }
+
+
+def compute_epoch_metrics(epoch: int, epoch_dir: Path, raw_data_dir: Path, fill_rows: list | None = None) -> tuple[dict[str, float | int], dict[str, int]]:
     y_true_parts = []
     y_pred_parts = []
+    donor_fill_rows = []
     summary = {
         "raw_rows": 0,
         "prediction_rows": 0,
@@ -270,6 +312,9 @@ def compute_epoch_metrics(epoch: int, epoch_dir: Path, raw_data_dir: Path) -> tu
         direct_predictions, unmatched = assign_exact_predictions(raw_chr, raw_start, raw_end, prediction_df)
         missing_count = int(np.sum(direct_predictions == -1))
         filled_predictions = fill_symmetric(direct_predictions, raw_chr, raw_start, raw_end)
+        donor_fill_rows.append(
+            fill_row(epoch, raw_path.name.replace("_labeled_data.npy", ""), raw_labels, direct_predictions, filled_predictions, unmatched)
+        )
 
         y_true_parts.append(raw_labels)
         y_pred_parts.append(filled_predictions)
@@ -280,6 +325,10 @@ def compute_epoch_metrics(epoch: int, epoch_dir: Path, raw_data_dir: Path) -> tu
 
     if not y_true_parts:
         raise FileNotFoundError(f"No *_labeled_data.npy files found under {raw_data_dir}")
+
+    if fill_rows is not None:
+        total = {key: sum(row[key] for row in donor_fill_rows) for key in FILL_COLUMNS[2:]}
+        fill_rows.extend(donor_fill_rows + [{"ep": epoch, "sample": "TOTAL", **total}])
 
     y_true = np.concatenate(y_true_parts)
     y_pred = np.concatenate(y_pred_parts)
@@ -313,8 +362,9 @@ def main() -> None:
             raise FileNotFoundError(f"No epoch prediction folders found under {outputs_root}")
 
     rows = []
+    fill_rows: list = []
     for epoch, epoch_dir in epoch_dirs:
-        row, summary = compute_epoch_metrics(epoch, epoch_dir, raw_data_dir)
+        row, summary = compute_epoch_metrics(epoch, epoch_dir, raw_data_dir, fill_rows)
         rows.append(row)
         print(
             f"epoch={epoch} raw_rows={summary['raw_rows']} "
@@ -328,6 +378,11 @@ def main() -> None:
     output_csv.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(output_csv, index=False)
     print(f"Saved {len(df)} metric rows to: {output_csv}")
+    if args.fill_summary_csv:
+        fill_path = Path(args.fill_summary_csv).resolve()
+        fill_path.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(fill_rows, columns=FILL_COLUMNS).to_csv(fill_path, index=False)
+        print(f"Saved fill summary to: {fill_path}")
 
 
 if __name__ == "__main__":
