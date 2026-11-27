@@ -1,16 +1,26 @@
 #!/usr/bin/env python3
-"""Create cached postchunk WPCP training data from raw labeled exon arrays."""
+"""Create cached postchunk WPCP training data from raw labeled exon arrays.
+
+Each kept target is saved as one row of width max_tokens + 9 (cache_format postchunk_rawstats_v2):
+[tokens padded with -1 | raw_min, raw_max, raw_mean, raw_var | 0, 0, end, start, chr_int].
+The four stats come from the raw read depth of the target (src/wpcp/features.py).
+"""
 
 from __future__ import annotations
 
 import argparse
 import csv
 import os
+import sys
 from collections import Counter
 from pathlib import Path
 
 import numpy as np
 from tqdm import tqdm
+
+# Shared feature code (numpy only): src/wpcp/features.py, found relative to this file.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src" / "wpcp"))
+from features import CACHE_FORMAT, pack_cached_example, raw_depth_stats, transform_exon  # noqa: E402
 
 
 LABEL_TO_DIR = {
@@ -20,34 +30,6 @@ LABEL_TO_DIR = {
 }
 
 DEFAULT_DATA_ROOT = Path(os.environ.get("WPCP_DATA_ROOT", "data"))
-
-
-def transform_exon(raw_rds_list, y_bins: int, chunk_size: int) -> list[float] | None:
-    if not isinstance(raw_rds_list, (list, np.ndarray)) or len(raw_rds_list) == 0:
-        return None
-
-    signal = np.asarray(raw_rds_list, dtype=float)
-    sig_min, sig_max = np.min(signal), np.max(signal)
-    if sig_max == sig_min:
-        quantized_signal = np.zeros_like(signal, dtype=float)
-    else:
-        bin_width = (sig_max - sig_min) / y_bins
-        normalized_signal = (signal - sig_min) / bin_width
-        quantized_signal = np.floor(normalized_signal)
-        quantized_signal = np.clip(quantized_signal, 0, y_bins - 1)
-
-    return [
-        float(np.mean(chunk))
-        for i in range(0, len(quantized_signal), chunk_size)
-        for chunk in [quantized_signal[i : i + chunk_size]]
-    ]
-
-
-def pad_postchunk_signal(signal: list[float], max_tokens: int) -> np.ndarray:
-    padded = np.full(max_tokens, -1.0, dtype=np.float32)
-    arr = np.asarray(signal, dtype=np.float32)
-    padded[: len(arr)] = arr
-    return padded
 
 
 def chromosome_to_int(chromosome: object) -> int:
@@ -157,12 +139,14 @@ def main() -> None:
             if args.dry_run:
                 continue
 
-            padded_signal = pad_postchunk_signal(transformed, args.max_tokens)
-            metadata = np.array(
-                [0, 0, float(end), float(start), float(chromosome_to_int(chromosome))],
-                dtype=np.float32,
+            final_data = pack_cached_example(
+                transformed,
+                raw_depth_stats(rds_list),
+                start=start,
+                end=end,
+                chr_int=chromosome_to_int(chromosome),
+                max_tokens=args.max_tokens,
             )
-            final_data = np.concatenate([padded_signal, metadata])[np.newaxis, :]
             save_path = output_dirs[label] / f"{sample_name}_datapoint_{row_index}.npy"
             np.save(save_path, final_data)
 
@@ -171,6 +155,7 @@ def main() -> None:
         writer = csv.DictWriter(
             handle,
             fieldnames=[
+                "cache_format",
                 "chunk_size",
                 "y_bins",
                 "max_tokens",
@@ -192,6 +177,7 @@ def main() -> None:
         writer.writeheader()
         writer.writerow(
             {
+                "cache_format": CACHE_FORMAT,
                 "chunk_size": args.chunk_size,
                 "y_bins": args.y_bins,
                 "max_tokens": args.max_tokens,

@@ -8,7 +8,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 : "${WPCP_MODEL_ROOT:?Set WPCP_MODEL_ROOT}"
 
 PYTHON="${PYTHON:-python}"
-TRAIN_DATASET="${TRAIN_DATASET:-$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000}"
+TRAIN_DATASET="${TRAIN_DATASET:-$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000_rawstats}"
 OUTPUT_DIR="${OUTPUT_DIR:-$WPCP_MODEL_ROOT/wpcp}"
 RUN_TAG="${RUN_TAG:-wpcp-chaisson}"
 CS="${CS:-3}"

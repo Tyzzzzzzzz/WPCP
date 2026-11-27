@@ -49,6 +49,7 @@ from tqdm import tqdm
 from torch.utils.data import DataLoader, Dataset
 
 from performer_pytorch import Performer
+from features import STATS_LEN, raw_depth_stats, transform_exon, unpack_cached_example
 
 DEFAULT_CLASS_WEIGHTS = (1.0, 2.0, 2.0)  # label order: [NO-CALL, DUP, DEL]
 
@@ -101,28 +102,6 @@ def pad_sequences(sequences, maxlen, dtype=np.float32, padding='post', value=-1.
             else:
                 out[i, -length:] = arr[:length]
     return out
-
-
-def transform_exon(raw_rds_list, y_bins, chunk_size):
-    if not isinstance(raw_rds_list, (list, np.ndarray)) or len(raw_rds_list) == 0:
-        return None
-
-    signal = np.array(raw_rds_list, dtype=float)
-    sig_min, sig_max = np.min(signal), np.max(signal)
-    if sig_max == sig_min:
-        quantized_signal = np.zeros_like(signal, dtype=float)
-    else:
-        bin_width = (sig_max - sig_min) / y_bins
-        normalized_signal = (signal - sig_min) / bin_width
-        quantized_signal = np.floor(normalized_signal)
-        quantized_signal = np.clip(quantized_signal, 0, y_bins - 1)
-
-    pooled_signal = [
-        np.mean(chunk)
-        for i in range(0, len(quantized_signal), chunk_size)
-        for chunk in [quantized_signal[i:i + chunk_size]]
-    ]
-    return pooled_signal
 
 
 def calculate_metrics(tp_nocall, tp_plus_fp_nocall, tp_duplication, tp_plus_fp_duplication,
@@ -388,11 +367,7 @@ class DynamicTransformDataset(Dataset):
         extreme_features = torch.zeros(4, dtype=torch.float32)
         if len(raw_signal) > 0:
             if self.include_extreme:
-                min_val = np.min(raw_signal)
-                max_val = np.max(raw_signal)
-                mean_val = np.mean(raw_signal)
-                var_val = np.var(raw_signal)
-                extreme_features = torch.tensor([min_val, max_val, mean_val, var_val], dtype=torch.float32)
+                extreme_features = torch.from_numpy(raw_depth_stats(raw_signal))
 
             transformed_signal = transform_exon(list(raw_signal), self.y_bins, self.chunk_size)
         else:
@@ -412,10 +387,16 @@ class DynamicTransformDataset(Dataset):
 
 class PostChunkCachedDataset(Dataset):
     """
-    Dataset for WPCP_updated postchunk cached arrays.
+    Dataset for postchunk cached arrays (cache_format postchunk_rawstats_v2, see features.py).
 
-    Each cached item is expected to be:
-      [postchunk_signal padded to max_tokens with -1, 0, 0, end, start, chr_int]
+    Each cached item is one row of width max_tokens + 9:
+      [postchunk tokens padded to max_tokens with -1 | raw_min, raw_max, raw_mean, raw_var | 0, 0, end, start, chr_int]
+
+    The four stats are computed from the raw read depth of the target when the cache is written.
+    __getitem__ returns ((rds_tensor, extreme_features), label) where rds_tensor has shape
+    (1, max_tokens + 5) = tokens followed by the 5 metadata values (unchanged model input), and
+    extreme_features are the stored raw-depth stats (zeros without --include_extreme).
+    Old caches without stats (width max_tokens + 5) raise a clear error.
     """
 
     def __init__(self, root_dir, max_tokens, include_extreme):
@@ -450,32 +431,12 @@ class PostChunkCachedDataset(Dataset):
     def __getitem__(self, idx):
         filepath, label = self.samples[idx]
         base_data = np.load(filepath, allow_pickle=True)
-        base_data = np.asarray(base_data, dtype=np.float32)
-        if base_data.ndim == 1:
-            base_data = base_data[np.newaxis, :]
+        padded_signal, stats, metadata = unpack_cached_example(base_data, self.max_tokens, source=filepath)
 
-        expected_width = self.max_tokens + 5
-        if base_data.shape[-1] != expected_width:
-            raise ValueError(
-                f"Postchunk cached item has width {base_data.shape[-1]}, "
-                f"expected {expected_width}: {filepath}"
-            )
-
-        padded_signal = base_data[0, :self.max_tokens]
-        metadata = base_data[0, -5:]
-        valid_signal = padded_signal[padded_signal != -1.0]
-
-        extreme_features = torch.zeros(4, dtype=torch.float32)
-        if self.include_extreme and len(valid_signal) > 0:
-            extreme_features = torch.tensor(
-                [
-                    np.min(valid_signal),
-                    np.max(valid_signal),
-                    np.mean(valid_signal),
-                    np.var(valid_signal),
-                ],
-                dtype=torch.float32,
-            )
+        if self.include_extreme:
+            extreme_features = torch.from_numpy(np.array(stats, dtype=np.float32))
+        else:
+            extreme_features = torch.zeros(STATS_LEN, dtype=torch.float32)
 
         rds_tensor = torch.from_numpy(np.concatenate([padded_signal, metadata])).float().unsqueeze(0)
         return (rds_tensor, extreme_features), label
@@ -907,7 +868,8 @@ def parse_args():
     opt_args.add_argument(
         '--include_extreme',
         action='store_true',
-        help='If set, prepend embeddings of min/max/mean/var. Legacy mode uses raw signal; postchunk mode uses valid postchunk signal.',
+        help='If set, add the stats token [min, max, mean, var] of the raw read depth of each target '
+             '(both input formats; postchunk caches store these stats, cache_format postchunk_rawstats_v2).',
     )
     opt_args.add_argument('--num_workers', type=int, default=4, help='Number of DataLoader worker processes.')
     opt_args.add_argument(

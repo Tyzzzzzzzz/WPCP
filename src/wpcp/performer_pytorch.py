@@ -5,7 +5,16 @@ from torch import nn
 from einops import rearrange, repeat
 from functools import partial
 
-from local_attention import LocalAttention
+try:
+    from local_attention import LocalAttention
+except ImportError:  # optional: only needed when local attention heads are requested (never in WPCP)
+    LocalAttention = None
+
+
+def _require_local_attention():
+    if LocalAttention is None:
+        raise ImportError("local attention requested (local_heads > 0) but the local-attention package is not installed")
+    return LocalAttention
 from reversible import ReversibleSequence, SequentialSequence
 
 # helpers
@@ -299,7 +308,7 @@ class SelfAttention(nn.Module):
 
         self.heads = heads
         self.global_heads = heads - local_heads
-        self.local_attn = LocalAttention(window_size = local_window_size, causal = causal, autopad = True, dropout = dropout, look_forward = int(not causal), rel_pos_emb_config = (dim_head, local_heads)) if local_heads > 0 else None
+        self.local_attn = _require_local_attention()(window_size = local_window_size, causal = causal, autopad = True, dropout = dropout, look_forward = int(not causal), rel_pos_emb_config = (dim_head, local_heads)) if local_heads > 0 else None
 
         self.to_q = nn.Linear(dim, dim)
         self.to_k = nn.Linear(dim, dim)

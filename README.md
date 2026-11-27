@@ -26,14 +26,14 @@ wpcp_data/                    # external data folder from Huggingface
     chaisson/
       raw_labeled_npy/
         SAMPLE_labeled_data.npy
-      postchunk_3x30_1000/
+      postchunk_3x30_1000_rawstats/
         nocall/
         duplication/
         deletion/
     hgsvc3/
       raw_labeled_npy/
         SAMPLE_labeled_data.npy
-      postchunk_3x30_1000/
+      postchunk_3x30_1000_rawstats/
         nocall/
         duplication/
         deletion/
@@ -158,14 +158,14 @@ Then build the WPCP training dataset from the finetune raw arrays:
 
 ```bash
 INPUT_DIR=$WPCP_DATA_ROOT/finetune/chaisson/raw_labeled_npy \
-OUTPUT_DIR=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000 \
+OUTPUT_DIR=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000_rawstats \
 scripts/preprocess/postchunk/preprocess_raw_data_postchunk_3x30_1000.sh
 ```
 
 This produces:
 
 ```text
-$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000/
+$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000_rawstats/
   nocall/
   duplication/
   deletion/
@@ -201,7 +201,7 @@ Then split `Raw_Data/` into `$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/raw_labeled_
 
 ```bash
 INPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/raw_labeled_npy \
-OUTPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/postchunk_3x30_1000 \
+OUTPUT_DIR=$WPCP_DATA_ROOT/finetune/hgsvc3_grch38/postchunk_3x30_1000_rawstats \
 scripts/preprocess/postchunk/preprocess_raw_data_postchunk_3x30_1000.sh
 ```
 
@@ -215,7 +215,7 @@ WPCP finetuning uses `chunk_size=3`, `y_bins=30`, `max_tokens=1000`, 20 epochs b
 Random-initialized WPCP on Chaisson:
 
 ```bash
-TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000 \
+TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000_rawstats \
 OUTPUT_DIR=$WPCP_MODEL_ROOT/wpcp \
 RUN_TAG=wpcp-chaisson \
 scripts/train/train_wpcp.sh
@@ -224,7 +224,7 @@ scripts/train/train_wpcp.sh
 CLIP-initialized WPCP on Chaisson:
 
 ```bash
-TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000 \
+TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/chaisson/postchunk_3x30_1000_rawstats \
 OUTPUT_DIR=$WPCP_MODEL_ROOT/wpcp_clip_init \
 RUN_TAG=wpcp-clip-chaisson \
 INIT_FROM=$WPCP_CHECKPOINT_ROOT/clip_pretrain/epoch3.pt \
@@ -234,7 +234,7 @@ scripts/train/train_wpcp_clip_init.sh
 For HGSVC3, change only the dataset path and run tag:
 
 ```bash
-TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/hgsvc3/postchunk_3x30_1000 \
+TRAIN_DATASET=$WPCP_DATA_ROOT/finetune/hgsvc3/postchunk_3x30_1000_rawstats \
 OUTPUT_DIR=$WPCP_MODEL_ROOT/wpcp_clip_init \
 RUN_TAG=wpcp-clip-hgsvc3 \
 INIT_FROM=$WPCP_CHECKPOINT_ROOT/clip_pretrain/epoch3.pt \

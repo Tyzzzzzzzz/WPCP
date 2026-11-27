@@ -40,13 +40,29 @@ Both benchmarks (Chaisson, built by ECOLE, and the GRCh38 HGSVC3 rebuild) follow
 Training uses class-folder datasets:
 
 ```text
-postchunk_3x30_1000/
+postchunk_3x30_1000_rawstats/
   nocall/
   duplication/
   deletion/
 ```
 
-Each saved `.npy` example is a preprocessed model input. The read-depth sequence has already been target-wise quantized, chunked, filtered by postchunk length, and padded to `max_tokens=1000`.
+Each saved `.npy` example is one target, stored as a single float32 row of width `max_tokens + 9`
+(`cache_format = postchunk_rawstats_v2`, written by `scripts/preprocess/postchunk/preprocess_raw_data_postchunk.py`
+with the functions in `src/wpcp/features.py`):
+
+```text
+[ tokens padded with -1 to max_tokens | raw_min, raw_max, raw_mean, raw_var | 0, 0, end, start, chr_int ]
+```
+
+- **Tokens**: the read-depth sequence quantised per target into `y_bins` levels (min-max), averaged over
+  `chunk_size` points, filtered by postchunk length (more than `max_tokens` tokens → skipped) and padded with −1.
+- **Stats token**: `[min, max, mean, var]` (population variance) of the target's **raw** read depth, with no
+  other transformation; the model embeds it with `extreme_to_embedding` (`--include_extreme`). Prediction
+  computes the same four numbers from the raw test arrays.
+- **Metadata**: the last five values; `chr_int` uses 1–22, 23 = chrY, 24 = chrX.
+
+Caches written before this layout (width `max_tokens + 5`, no stats) are rejected with an error asking to
+rebuild them.
 
 The default operating point is:
 

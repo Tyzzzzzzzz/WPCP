@@ -34,6 +34,7 @@ from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
 from performer_pytorch import Performer
+from features import raw_depth_stats, transform_exon
 
 
 # ----------------------------
@@ -41,29 +42,6 @@ from performer_pytorch import Performer
 # ----------------------------
 def message(message_text: str) -> None:
     print(f"[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ]\t WPCP:\t {message_text}")
-
-
-def transform_exon(raw_rds_list, y_bins: int, chunk_size: int):
-    if not isinstance(raw_rds_list, (list, np.ndarray)) or len(raw_rds_list) == 0:
-        return None
-
-    signal = np.array(raw_rds_list, dtype=float)
-    sig_min, sig_max = np.min(signal), np.max(signal)
-
-    if sig_max == sig_min:
-        quantized_signal = np.zeros_like(signal, dtype=float)
-    else:
-        bin_width = (sig_max - sig_min) / y_bins
-        normalized_signal = (signal - sig_min) / bin_width
-        quantized_signal = np.floor(normalized_signal)
-        quantized_signal = np.clip(quantized_signal, 0, y_bins - 1)
-
-    pooled_signal = [
-        np.mean(chunk)
-        for i in range(0, len(quantized_signal), chunk_size)
-        for chunk in [quantized_signal[i : i + chunk_size]]
-    ]
-    return pooled_signal
 
 
 def pad_sequences(sequences, maxlen: int, dtype=np.float32, padding: str = "post", value: float = -1.0):
@@ -438,17 +416,10 @@ class RawPredictionDataset(Dataset):
                 self.stats["skipped_postchunk_too_long"] += 1
                 continue
 
-            extreme_source = (
-                np.asarray(transformed_signal, dtype=np.float32)
-                if self.preprocess_mode == "postchunk"
-                else raw_signal
-            )
-
+            # Stats token from the raw read depth in both modes (same function as the cache writer).
             extreme_features = torch.zeros(4, dtype=torch.float32)
             if self.include_extreme:
-                min_val, max_val = np.min(extreme_source), np.max(extreme_source)
-                mean_val, var_val = np.mean(extreme_source), np.var(extreme_source)
-                extreme_features = torch.tensor([min_val, max_val, mean_val, var_val], dtype=torch.float32)
+                extreme_features = torch.from_numpy(raw_depth_stats(rds_list))
 
             padded_transformed_signal = pad_sequences(
                 [transformed_signal], maxlen=self.new_seq_len, dtype=np.float32, padding="post", value=-1.0
