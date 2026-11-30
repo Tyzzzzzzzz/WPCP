@@ -1,0 +1,9 @@
+{
+  "package": "GenomeInfoDbData",
+  "version": "1.2.13",
+  "source_url": "https://depot.galaxyproject.org/software/bioconductor-genomeinfodbdata/bioconductor-genomeinfodbdata_1.2.13_src_all.tar.gz",
+  "bytes": 12924272,
+  "md5": "8798e58b89d84d9fa6a85f2191704668",
+  "sha256": "51a33c432e65261ef81a7c2039b17cbdf7a0b417376fdb7ada4d618566f7074e",
+  "installation_note": "Make this verified data archive available to the Bioconductor data-package post-link hook when creating the environment. It is required in addition to the explicit Conda package archives."
+}
