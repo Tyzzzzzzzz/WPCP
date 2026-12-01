@@ -450,7 +450,12 @@ case "$1" in
   view) out=""; while [[ $# -gt 0 ]]; do [[ "$1" == "-o" ]] && out="$2"; shift; done; echo BAM > "$out" ;;
   index) echo BAI > "$2.bai" ;;
   quickcheck) [[ -s "$2" ]] ;;
-  idxstats) last="${{@: -1}}"; if [[ "$last" == *.cram && "$*" != *--reference* ]]; then echo "no reference" >&2; exit 1; fi
+  idxstats) last="${{@: -1}}"; shift
+            if [[ "$last" == *.cram ]]; then
+              [[ $# -eq 3 && "$1" == "--input-fmt-option" && "$2" == "reference=$REF" ]] || {{ echo "unsupported idxstats reference arguments" >&2; exit 1; }}
+            else
+              [[ $# -eq 1 ]] || exit 1
+            fi
             printf 'chr1\\t1000\\t40\\t2\\nchr2\\t900\\t30\\t0\\n*\\t0\\t0\\t8\\n' ;;
 esac
 ''')
@@ -636,3 +641,27 @@ def test_17_download_dry_run_chaisson_manifest(tmp_path):
     assert res.returncode == 0, res.stderr
     urls = res.stdout.split()
     assert len(urls) == 16 and all(u.startswith("https://ftp.1000genomes.ebi.ac.uk/") for u in urls)
+
+
+
+def test_18_idxstats_errors_fail_bam_validation(tmp_path):
+    """A failed read-count command cannot make two zero counts look equal."""
+    align = tmp_path / "align"
+    (align / "cram").mkdir(parents=True)
+    (align / "reference").mkdir()
+    ref = align / "reference" / "ref.fa"
+    ref.write_text(">chr1\nACGT\n")
+    (align / "cram" / "S1.exome.cram").write_text("CRAM")
+    manifest = tmp_path / "manifest.tsv"
+    manifest.write_text("sample\tpopulation\tsplit\tcram_file\tsize_GB\tcram_md5\tcrai_md5\n"
+                        "S1\tTST\tfinetune\tS1.exome.cram\t1\tx\ty\n")
+    env, _ = _stub_env(tmp_path, ALIGN_ROOT=str(align), REF=str(ref), MANIFEST=str(manifest), JOBS="1")
+    tool = tmp_path / "bin" / "samtools"
+    body = tool.read_text()
+    assert "  idxstats) " in body
+    tool.write_text(body.replace("  idxstats) ", "  idxstats) exit 42 ;;\n  unused_idxstats) ", 1))
+    result = subprocess.run(["bash", str(HG / "stage0_cram_to_bam.sh")], env=env, capture_output=True, text=True)
+    assert result.returncode != 0, result.stdout + result.stderr
+    table = align / "bam" / "bam_check.tsv"
+    if table.exists():
+        assert "\tyes\t" not in table.read_text()
