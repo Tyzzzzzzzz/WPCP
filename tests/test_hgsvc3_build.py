@@ -1,4 +1,4 @@
-"""HGSVC3 GRCh38 build from source, ECOLE convention (synthetic data only)."""
+"""HGSVC3 GRCh38 build from source, released-array convention (synthetic data only)."""
 from __future__ import annotations
 
 import csv
@@ -27,70 +27,30 @@ def stage2():
 
 
 # -----------------------------------------------------------------------------
-# ECOLE's loop, copied from finetune_preprocess_sample.py (commit 5cb8e35), with the ground-truth
-# path as an argument and the object-array fix. This is the reference for stage 2.
+# Independent sparse reference: select raw zero-based positions within each BED
+# interval, without constructing or slicing the dense map used by production.
 # -----------------------------------------------------------------------------
-def ecole_reference(depth_file, gt_file, target_list_path, sample_name):
-    labeled_data = []
-    target_data = pd.read_csv(target_list_path, sep="\t", header=None).values
-    read_depth_data = pd.read_csv(depth_file, sep="\t").values
-
-    wgs_calls_data = pd.read_csv(gt_file, sep=",", comment='#', header=None).values
-    wgs_ends_list = np.asarray([int(x) for x in wgs_calls_data[:, 2]])
-    wgs_start_list = np.asarray([int(x) for x in wgs_calls_data[:, 1]])
-    wgs_chr = np.asarray([str(x) for x in wgs_calls_data[:, 0]])
-
-    chromosomes = np.unique(target_data[:, 0])
-
-    for chr_ in chromosomes:
-        chr_formatted = str(chr_[3:])
-        cond_1 = read_depth_data[:, 0] == chr_
-        cond_2 = (wgs_chr == chr_formatted)
-        if not np.any(cond_1):
+def released_array_reference(depth_file, gt_file, target_list_path, sample_name):
+    targets = pd.read_csv(target_list_path, sep="\t", header=None).values
+    depth = pd.read_csv(depth_file, sep="\t").values
+    calls = pd.read_csv(gt_file, header=None, dtype={0: str}).values
+    rows = []
+    for chrom in sorted(set(targets[:, 0])):
+        chrom_depth = {int(r[1]): float(r[2]) for r in depth if r[0] == chrom}
+        if not chrom_depth:
             continue
-
-        cond_3 = target_data[:, 0] == chr_
-
-        rd_d = read_depth_data[cond_1][:, 2]
-        rd_data_1 = read_depth_data[cond_1][:, 1].astype(int)
-        min_val = min(rd_data_1)  # noqa: F841 (unused in ECOLE too)
-        max_val = max(rd_data_1)
-
-        maps = np.full(max_val, np.inf)
-
-        maps[rd_data_1 - 1] = rd_d
-
-        target_data_cond = target_data[cond_3]
-        for i in range(target_data_cond.shape[0]):
-            target_st = target_data_cond[i, 1]
-            target_end = target_data_cond[i, 2]
-
-            rd_seq = maps[target_st:target_end]
-            indices = np.where(rd_seq != np.inf)[0]
-
-            if indices.shape[0] > 0:
-                target_end = target_st + np.max(indices) + 1
-                target_st = target_st + np.min(indices)
-
-            rd_seq = np.delete(rd_seq, np.where(rd_seq == np.inf))
-
-            appropriate_inds_wgscalls = (wgs_start_list[cond_2] <= target_end) * (wgs_ends_list[cond_2] >= target_st)
-
-            if np.sum(appropriate_inds_wgscalls) == 0:
-                groundtruthcall = "<NO-CALL>"
-            else:
-                groundtruthcall = wgs_calls_data[cond_2][appropriate_inds_wgscalls, 3][0]
-            if groundtruthcall == "<INV>":
+        for _, bed_start, bed_end in targets[targets[:, 0] == chrom]:
+            positions = sorted(p for p in chrom_depth if bed_start <= p < bed_end)
+            start, end = (positions[0], positions[-1]) if positions else (bed_start, bed_end)
+            values = np.array([chrom_depth[p] for p in positions], dtype=np.float64)
+            label = next((r[3] for r in calls if r[0] == chrom[3:]
+                          and int(r[1]) <= end and int(r[2]) >= start), "<NO-CALL>")
+            if label == "<INV>":
                 continue
-            elif groundtruthcall == "<INS>":
-                groundtruthcall = "<DUP>"
-
-            labeled_data.append([sample_name, chr_, target_st, target_end, rd_seq, groundtruthcall])
-
-    out = np.empty((len(labeled_data), 6), dtype=object)  # object-array fix (ragged rows)
-    for r, row in enumerate(labeled_data):
-        for c, value in enumerate(row):
-            out[r, c] = value
+            rows.append([sample_name, chrom, start, end, values, "<DUP>" if label == "<INS>" else label])
+    out = np.empty((len(rows), 6), dtype=object)
+    for i, row in enumerate(rows):
+        out[i, :] = row
     return out
 
 
@@ -100,13 +60,13 @@ def ecole_reference(depth_file, gt_file, target_list_path, sample_name):
 TARGETS = [
     ("chr1", 100, 120),   # gaps inside (POS 105, 106 missing); DEL call
     ("chr1", 200, 220),   # no covered base -> empty array
-    ("chr1", 300, 340),   # covered only POS 311..330 -> trimmed to [310, 330); call touching 310 exactly
+    ("chr1", 300, 340),   # covered only POS 310..329 -> stored [310, 329]; call touching 310 exactly
     ("chr1", 400, 420),   # two identical targets
     ("chr1", 400, 420),
     ("chr2", 50, 80),     # INS -> DUP
     ("chr2", 150, 170),   # INV -> dropped
     ("chr10", 10, 30),    # two calls, first (DUP) wins; DEL+DUP conflict
-    ("chr10", 100, 140),  # covered only POS 121..130 -> [120, 130); call only on the untrimmed flank
+    ("chr10", 100, 140),  # covered only POS 120..129 -> stored [120, 129]; call only on the untrimmed flank
     ("chr3", 100, 200),   # chromosome with targets but no depth lines -> skipped
 ]
 
@@ -125,11 +85,11 @@ CALLS = [
 
 def covered_positions():
     pos = {"chr1": [], "chr2": [], "chr10": []}
-    pos["chr1"] += [p for p in range(101, 121) if p not in (105, 106)]
-    pos["chr1"] += list(range(311, 331))
-    pos["chr1"] += list(range(401, 421))
-    pos["chr2"] += list(range(51, 81)) + list(range(151, 171))
-    pos["chr10"] += list(range(11, 31)) + list(range(121, 131))
+    pos["chr1"] += [p for p in range(100, 120) if p not in (105, 106)]
+    pos["chr1"] += list(range(310, 330))
+    pos["chr1"] += list(range(400, 420))
+    pos["chr2"] += list(range(50, 80)) + list(range(150, 170))
+    pos["chr10"] += list(range(10, 30)) + list(range(120, 130))
     return pos
 
 
@@ -189,9 +149,44 @@ def assert_same_arrays(a: np.ndarray, b: np.ndarray):
 # -----------------------------------------------------------------------------
 # Tests
 # -----------------------------------------------------------------------------
-def test_1_stage2_equals_ecole_reference(tmp_path):
+@pytest.mark.parametrize("bed,depth,coordinates,values", [
+    ((100, 105), [(99, 9), (100, 81), (101, 78), (102, 79), (103, 80), (104, 82), (105, 90)], (100, 104), [81, 78, 79, 80, 82]),
+    ((100, 105), [(100, 81), (102, 79), (104, 82)], (100, 104), [81, 79, 82]),
+    ((100, 105), [(101, 78), (103, 80)], (101, 103), [78, 80]),
+    ((100, 105), [(104, 82)], (104, 104), [82]),
+    ((0, 1), [(0, 7)], (0, 0), [7]),
+    ((100, 105), [(99, 9)], (100, 105), []),
+    ((100, 105), [(105, 90)], (100, 105), []),
+], ids=["both_bed_boundaries", "internal_gaps", "trim_both_ends", "last_position_only",
+        "chromosome_position_zero", "empty_before_depth", "exclude_bed_end"])
+def test_zero_based_depth_and_inclusive_saved_end(tmp_path, bed, depth, coordinates, values):
+    # Explicit expected values: subtracting POS-1 must fail these cases. In
+    # particular, a five-base BED interval retains its first and last bases.
+    depth_file, calls = tmp_path / "depth.txt", tmp_path / "calls.csv"
+    depth_file.write_text("REF\tPOS\tCOV\n" + "".join(f"chr22\t{p}\t{v}\n" for p, v in depth))
+    calls.write_text("chromosome,exonstart,exonend,projected_cnv\n")
+    built, _, _ = stage2().label_sample("S1", np.array([["chr22", *bed]], dtype=object), depth_file, calls)
+    assert built.shape == (1, 6)
+    assert tuple(built[0, 2:4]) == coordinates
+    np.testing.assert_array_equal(built[0, 4], np.asarray(values, dtype=np.float64))
+    assert built[0, 5] == "<NO-CALL>"
+
+
+def test_inclusive_covered_boundaries_control_call_overlap(tmp_path):
+    depth_file, calls = tmp_path / "depth.txt", tmp_path / "calls.csv"
+    depth_file.write_text("REF\tPOS\tCOV\nchr22\t101\t7\nchr22\t103\t9\n")
+    targets = np.array([["chr22", 100, 105]], dtype=object)
+    for start, end, expected in [(100, 100, "<NO-CALL>"), (101, 101, "<DEL>"),
+                                 (103, 103, "<DEL>"), (104, 104, "<NO-CALL>")]:
+        calls.write_text(f"chromosome,exonstart,exonend,projected_cnv\nchr22,{start},{end},<DEL>\n")
+        built, _, _ = stage2().label_sample("S1", targets, depth_file, calls)
+        assert tuple(built[0, 2:4]) == (101, 103)
+        assert built[0, 5] == expected
+
+
+def test_1_stage2_equals_sparse_released_array_reference(tmp_path):
     targets, depth_dir, ecole_calls, _ = write_inputs(tmp_path)
-    reference = ecole_reference(depth_dir / "S1.exome.bam.txt", ecole_calls / "S1.csv", targets, "S1")
+    reference = released_array_reference(depth_dir / "S1.exome.bam.txt", ecole_calls / "S1.csv", targets, "S1")
     out = run_stage2(tmp_path, ecole_calls, depth_dir, "ecole", "out_ecole")
     built = np.load(out / "S1_labeled_data.npy", allow_pickle=True)
     assert_same_arrays(built, reference)
@@ -200,13 +195,13 @@ def test_1_stage2_equals_ecole_reference(tmp_path):
     # sanity on the convention itself
     rows = [(r[1], r[2], r[3], len(r[4]), r[5]) for r in built]
     assert [r[0] for r in rows] == ["chr1"] * 5 + ["chr10"] * 2 + ["chr2"]  # np.unique string order, chr3 absent
-    assert rows[0] == ("chr1", 100, 120, 18, "<DEL>")      # gaps removed, not trimmed
+    assert rows[0] == ("chr1", 100, 119, 18, "<DEL>")      # gaps removed, not trimmed
     assert rows[1] == ("chr1", 200, 220, 0, "<NO-CALL>")   # empty array keeps BED coordinates
-    assert rows[2] == ("chr1", 310, 330, 20, "<DUP>")      # trimmed; call end == trimmed start labels
-    assert rows[3] == rows[4] == ("chr1", 400, 420, 20, "<DEL>")
-    assert rows[5] == ("chr10", 10, 30, 20, "<DUP>")       # first call wins
-    assert rows[6] == ("chr10", 120, 130, 10, "<NO-CALL>") # flank-only call does not label
-    assert rows[7] == ("chr2", 50, 80, 30, "<DUP>")        # INS -> DUP; INV row dropped
+    assert rows[2] == ("chr1", 310, 329, 20, "<DUP>")      # trimmed; call end == trimmed start labels
+    assert rows[3] == rows[4] == ("chr1", 400, 419, 20, "<DEL>")
+    assert rows[5] == ("chr10", 10, 29, 20, "<DUP>")       # first call wins
+    assert rows[6] == ("chr10", 120, 129, 10, "<NO-CALL>") # flank-only call does not label
+    assert rows[7] == ("chr2", 50, 79, 30, "<DUP>")        # INS -> DUP; INV row dropped
 
 
 def test_2_stage1_call_format_gives_identical_output(tmp_path):
@@ -261,9 +256,9 @@ def test_5_compare_with_chaisson_arrays(tmp_path):
     assert row.frac_equal == 1.0 and row.coord_matched == 8 and row.depth_equal == 8
     assert row.chaisson_empty == 1 and row.new_empty == 1 and row.new_only == 0 and row.chaisson_only == 0
 
-    # duplicate intervals: the two chr1:400-420 rows must both match (multiset)
+    # duplicate intervals: the two chr1:400-419 rows must both match (multiset)
     data = np.load(chaisson / "S1_labeled_data.npy", allow_pickle=True)
-    assert sum(1 for r in data if (r[1], r[2], r[3]) == ("chr1", 400, 420)) == 2
+    assert sum(1 for r in data if (r[1], r[2], r[3]) == ("chr1", 400, 419)) == 2
 
     # one changed depth value on chr1 -> below threshold
     data[0, 4] = data[0, 4].copy()

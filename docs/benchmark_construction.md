@@ -51,16 +51,27 @@ are therefore made the same way.
 | Calls | `variants_GRCh38_sv_insdel_sym_HGSVC2024v1.0.vcf.gz` (IGSR HGSVC3 release) | 176,231 records, 65 samples |
 | Donors | `configs/hgsvc3_samples.txt`: 32 donors = 25 training (also the baseline reference panel) + 7 test | — |
 
-### Convention (ECOLE's `finetune_preprocess_sample.py`)
+### Convention (released Chaisson arrays)
+
+A9's NA19239 chr22 check exposed a discrepancy between the vendored ECOLE script and the
+released arrays. Sambamba 0.6.6 emits zero-based POS; the upstream script's `POS - 1` moves
+coverage one base left. Indexing by POS directly, selecting half-open BED targets, and saving
+inclusive covered endpoints reproduced all 4,098 released chr22 rows in a diagnostic probe.
+The exact historical producer of the released arrays remains unknown. Stage 2 follows the
+observed array format; the vendored upstream script remains unchanged. This corrects the
+earlier A1 instruction to copy the upstream arithmetic literally. Other donors/chromosomes
+still require the planned validation; this chr22 result alone is not a full-build approval.
 
 - Depth: `sambamba depth base -L hglft_genome_64dc_dcbaa0.bed <bam>`, sambamba 0.6.6, default settings.
   Bases with zero coverage are not reported.
 - Chromosomes are processed in `np.unique` order of the target file (string sort: chr1, chr10, …, chrX,
   chrY). A chromosome without any depth line is skipped, so its rows are absent.
-- Per chromosome, `maps = np.full(max(POS), inf)` and `maps[POS − 1] = COV`.
-- Per target, in file order: `seq = maps[start:end]`; if any value is finite, start and end move in to the
-  first and last finite position; inf values are removed. A target without any covered base keeps its BED
-  coordinates and gets an empty array.
+- Per chromosome, `maps = np.full(max(POS) + 1, inf)` and `maps[POS] = COV`.
+- Per target, in file order: `seq = maps[bed_start:bed_end]` (half-open BED selection). Save the
+  first and last covered positions as **inclusive** start/end, and remove inf values. A target
+  without any covered base keeps its original BED coordinates and gets an empty array.
+  `num_trimmed` counts actual covered-boundary clipping, not the conversion of an exclusive
+  BED end into an inclusive saved end; internal gaps alone do not count as trimming.
 - Label: the first call (file order) on the same chromosome with `call_start <= end` and
   `call_end >= start` (trimmed coordinates, boundaries included); none → `<NO-CALL>`. `<INV>` → row
   dropped; `<INS>` → `<DUP>`.
@@ -85,7 +96,7 @@ outputs go under `$WPCP_DATA_ROOT/reference/hgsvc3/grch38/`.
    `read_depths/<S>.exome.bam.txt.gz`; stops unless sambamba is 0.6.6. Log: `depth_log.tsv`.
 4. **Stage 1** — `stage1_vcf_to_per_sample_cnv_csv.py --samples configs/hgsvc3_samples.txt`: per-donor
    call CSVs.
-5. **Stage 2** — `stage2_label_targets_ecole.py`: a line-by-line port of ECOLE's labelling script, writing
+5. **Stage 2** — `stage2_label_targets_ecole.py`: ECOLE's labelling rules with the released-array coordinate correction, writing
    `Raw_Data/<S>_labeled_data.npy` plus `summary.csv`, `overlap_cases.csv` and `run_summary.txt`.
 6. **Chaisson check** — `compare_with_chaisson_arrays.py`: the six donors in both benchmarks (HG00513,
    HG00731, HG00732, NA19238, NA19239, NA19240) must have depth rows equal to ECOLE's Chaisson arrays

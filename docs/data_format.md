@@ -26,12 +26,14 @@ Accepted labels are:
 
 This layout is used for prediction and metric evaluation because it preserves sample identity and genomic coordinates.
 
-Both benchmarks (Chaisson, built by ECOLE, and HGSVC3, built on GRCh38 by the scripts of this repository) follow ECOLE's convention
+Both benchmarks (released Chaisson and HGSVC3 built on GRCh38 by this repository) use the released-array convention
 (see [benchmark_construction.md](benchmark_construction.md)):
 
-- `start`/`end` are the target coordinates trimmed to the first and last covered base;
+- input targets are zero-based, half-open BED intervals; for nonempty arrays, saved `start`/`end`
+  are zero-based **inclusive** first/last covered positions;
 - bases with zero coverage are absent from `read_depth_sequence` (it can have gaps);
-- a target without any covered base has an empty array;
+- a target without any covered base has an empty array and retains its original half-open BED
+  coordinates (check emptiness before interpreting the saved end);
 - rows are ordered by chromosome string sort (chr1, chr10, …, chrX, chrY), then target-file order;
 - the number of rows per donor can differ (a chromosome without depth, typically chrY, is absent).
 

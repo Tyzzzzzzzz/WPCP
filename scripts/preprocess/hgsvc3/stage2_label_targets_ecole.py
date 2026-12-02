@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""HGSVC3 stage 2 (GRCh38): label exome targets with ECOLE's own convention.
+"""HGSVC3 stage 2 (GRCh38): label targets in the released Chaisson array format.
 
-This is a line-by-line port of ECOLE's ``scripts/finetune_preprocess_sample.py`` (commit 5cb8e35;
-a copy is kept at ``src/baselines/ecole/finetune_preprocess_sample.py``), the script ECOLE used to
-build the Chaisson benchmark. The arithmetic is copied exactly, including ``maps[POS - 1]`` and the
-trimming of each target to its first and last covered base. The only changes are:
+Adapted from ECOLE's ``scripts/finetune_preprocess_sample.py`` (commit 5cb8e35; an
+unchanged copy is kept at ``src/baselines/ecole/finetune_preprocess_sample.py``).
+Sambamba 0.6.6 emits zero-based POS, so coverage is indexed at POS, not POS - 1.
+Input BED intervals are half-open; nonempty output rows store the first and last
+covered positions, both inclusive, as observed in the released Chaisson arrays.
+The historical producer of those arrays has not been established. Other adaptations:
 
 1. paths are arguments and samples come from a list;
 2. calls are read from stage-1 CSVs (header row, ``chr`` names); chromosomes are compared as ECOLE
@@ -16,13 +18,14 @@ trimming of each target to its first and last covered base. The only changes are
    much less memory than ECOLE's full object array);
 5. audit outputs are written: ``summary.csv``, ``overlap_cases.csv``, ``run_summary.txt``.
 
-ECOLE's convention, per sample:
+Released-array convention, per sample:
 - chromosomes are processed in ``np.unique`` order of the target file (string sort); a chromosome
   without any depth line is skipped, so its rows are absent;
-- ``maps = np.full(max(POS), inf)``; ``maps[POS - 1] = COV``;
-- per target (file order): ``seq = maps[start:end]``; if any value is finite, start and end move in to
-  the first and last finite position; inf values are removed (a target without any covered base keeps
-  its coordinates and gets an empty array);
+- ``maps = np.full(max(POS) + 1, inf)``; ``maps[POS] = COV``;
+- per target (file order): ``seq = maps[bed_start:bed_end]``; if any value is finite,
+  save the first and last finite position as inclusive start/end. Remove inf values.
+  A target without any covered base keeps its original BED coordinates and an empty
+  array; this exception must be recognized before interpreting its end coordinate.
 - label: the first call (file order) on the same chromosome with ``call_start <= end`` and
   ``call_end >= start`` (trimmed coordinates, boundaries included); none -> ``<NO-CALL>``;
   ``<INV>`` -> row dropped; ``<INS>`` -> ``<DUP>``.
@@ -148,7 +151,7 @@ def call_display_chromosome(calls_format: str, chrom_no_prefix: str) -> str:
 
 
 # -----------------------------------------------------------------------------
-# ECOLE's loop (ported)
+# ECOLE's labelling rules with released-array depth coordinates
 # -----------------------------------------------------------------------------
 def label_sample(
     sample_name: str,
@@ -184,8 +187,10 @@ def label_sample(
         rd_data_1 = depth_values[rows_1, 0].astype(int)
         max_val = max(rd_data_1)
 
-        maps = np.full(max_val, np.inf)
-        maps[rd_data_1 - 1] = rd_d
+        # Sambamba depth base POS is already zero-based. Include the largest POS,
+        # including POS=0 for a chromosome with only its first base covered.
+        maps = np.full(max_val + 1, np.inf)
+        maps[rd_data_1] = rd_d
 
         # The call subsets do not depend on the target, so they are taken once per chromosome.
         starts_c = wgs_start_list[cond_2]
@@ -202,7 +207,9 @@ def label_sample(
             indices = np.where(rd_seq != np.inf)[0]
 
             if indices.shape[0] > 0:
-                target_end = target_st + np.max(indices) + 1
+                # BED selection above is half-open; the saved nonempty array end
+                # is inclusive, matching the released Chaisson raw arrays.
+                target_end = target_st + np.max(indices)
                 target_st = target_st + np.min(indices)
 
             rd_seq = np.delete(rd_seq, np.where(rd_seq == np.inf))
@@ -239,7 +246,8 @@ def label_sample(
                 stats["num_nocall"] += 1
             if rd_seq.shape[0] == 0:
                 stats["num_empty"] += 1
-            if int(target_st) != int(bed_st) or int(target_end) != int(bed_end):
+            # An inclusive saved end alone is not evidence of coverage trimming.
+            if rd_seq.size and (int(target_st) != int(bed_st) or int(target_end) + 1 != int(bed_end)):
                 stats["num_trimmed"] += 1
             if is_conflict:
                 stats["num_conflict"] += 1
@@ -371,6 +379,10 @@ def run(args: argparse.Namespace) -> Dict[str, int]:
         f"depth_dir={args.depth_dir}",
         f"calls_dir={args.calls_dir}",
         f"calls_format={args.calls_format}",
+        "depth_position_convention=zero_based",
+        "target_interval_convention=half_open",
+        "nonempty_array_interval_convention=inclusive",
+        "empty_array_coordinates=original_bed",
         f"sambamba_version={sambamba_version_from_log(args.depth_dir)}",
         f"git_commit={git_commit()}",
         f"date={datetime.datetime.now().isoformat(timespec='seconds')}",
