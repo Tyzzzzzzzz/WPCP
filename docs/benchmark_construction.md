@@ -53,14 +53,11 @@ are therefore made the same way.
 
 ### Convention (released Chaisson arrays)
 
-A9's NA19239 chr22 check exposed a discrepancy between the vendored ECOLE script and the
-released arrays. Sambamba 0.6.6 emits zero-based POS; the upstream script's `POS - 1` moves
-coverage one base left. Indexing by POS directly, selecting half-open BED targets, and saving
-inclusive covered endpoints reproduced all 4,098 released chr22 rows in a diagnostic probe.
-The exact historical producer of the released arrays remains unknown. Stage 2 follows the
-observed array format; the vendored upstream script remains unchanged. This corrects the
-earlier A1 instruction to copy the upstream arithmetic literally. Other donors/chromosomes
-still require the planned validation; this chr22 result alone is not a full-build approval.
+Sambamba 0.6.6 emits zero-based POS. Stage 2 indexes coverage directly at POS, selects
+half-open BED intervals, and saves inclusive covered endpoints. It follows the observed
+released-array format, while preserving ECOLE's call selection and label mapping rules.
+The upstream script uses different coordinate arithmetic; see [CHANGELOG.md](../CHANGELOG.md)
+for the validation evidence and the scope of that comparison.
 
 - Depth: `sambamba depth base -L hglft_genome_64dc_dcbaa0.bed <bam>`, sambamba 0.6.6, default settings.
   Bases with zero coverage are not reported.

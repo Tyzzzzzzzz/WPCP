@@ -4,6 +4,16 @@
 Code and data of the revised manuscript.
 
 ### Benchmarks
+- The A9 NA19239 chr22 mini-build exposed a coordinate discrepancy between the copied ECOLE loop
+  and the released Chaisson arrays. Sambamba 0.6.6 emits zero-based POS; stage 2 now uses
+  `maps[POS]` with `max(POS)+1` allocation, half-open BED selection, and inclusive saved covered
+  endpoints. This corrects A1's instruction to copy `POS-1` literally. A read-only reconstruction
+  reproduced all 4,098 released chr22 rows, including 50 without matching coordinates in the
+  failed build. The official comparison must still pass after the correction; other donors and
+  chromosomes require the planned validation. The historical producer of the released arrays
+  remains unknown, and the vendored ECOLE script is preserved. Tests now use an independent
+  sparse reference and explicit boundary cases. `num_trimmed` counts actual coverage clipping,
+  excluding the conversion from an exclusive BED end to an inclusive saved end.
 - HGSVC3 is built from source on GRCh38 (`scripts/preprocess/hgsvc3/`, `docs/benchmark_construction.md`): IGSR GRCh38
   exome alignments of the 32 donors, ECOLE's GRCh38 target file, sambamba 0.6.6 read depth and ECOLE's labelling
   convention, the same procedure as the Chaisson benchmark. In v1.0 the HGSVC3 targets and read depth were on GRCh37
