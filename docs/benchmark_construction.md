@@ -24,8 +24,10 @@ Files:
 $WPCP_DATA_ROOT/finetune/chaisson/raw_labeled_npy/<S>_labeled_data.npy   # 4 fine-tuning donors
 $WPCP_DATA_ROOT/test/chaisson/raw_labeled_npy/<S>_labeled_data.npy       # 4 test donors
 $WPCP_DATA_ROOT/reference/chaisson/hglft_genome_64dc_dcbaa0.bed          # target file
-$WPCP_DATA_ROOT/reference/chaisson/Groundtruth_<S>.csv                   # ground-truth calls per donor
+$WPCP_DATA_ROOT/reference/chaisson/Groundtruth_<S>.csv                   # per-target ground-truth labels per donor
 ```
+
+Each ground-truth CSV is a headerless table with columns `chromosome,start,end,label`, including `<NO-CALL>` rows alongside `<DEL>` and `<DUP>` labels.
 
 Each array row is:
 
